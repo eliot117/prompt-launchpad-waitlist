@@ -196,11 +196,38 @@ export const HOW_IT_WORKS = [
 export const REFERRAL_COUNTS_WHEN =
   "A referral counts once your friend signs up with your link and confirms their own email.";
 
-function message(subject: string, body: string, links: { label: string; url: string }[], unsubscribe: string) {
-  const text = `${body}\n\n${links.map(l => `${l.label}: ${l.url}`).join("\n")}\nOpt out: ${unsubscribe}`;
-  const html = `<p>${escapeHtml(body).replace(/\n/g, "<br>")}</p>`
-    + links.map(l => `<p><a href="${escapeHtml(l.url)}">${escapeHtml(l.label)}</a></p>`).join("")
-    + `<p><a href="${escapeHtml(unsubscribe)}">Opt out of the waitlist</a></p>`;
+const LOGO_URL = `${CANONICAL_ORIGIN}/assets/prompt-launchpad-logo.png`;
+const SIGN_OFF = "Prompt Launchpad";
+
+/**
+ * Branded layout: logo, body, optional personal link on its own line (easy to copy),
+ * buttons, then a plain "Prompt Launchpad" sign-off. No personal name or address.
+ * `invite` is rendered as selectable text in a box and as a plain text line.
+ */
+function message(
+  subject: string,
+  body: string,
+  links: { label: string; url: string }[],
+  unsubscribe: string,
+  invite?: { intro: string; url: string; after: string },
+) {
+  const inviteText = invite ? `\n\n${invite.intro}\n${invite.url}\n\n${invite.after}` : "";
+  const text = `${body}${inviteText}\n\n${links.map(l => `${l.label}: ${l.url}`).join("\n")}\n\n${SIGN_OFF}\nOpt out: ${unsubscribe}`;
+  const p = (t: string) => `<p style="margin:0 0 16px;line-height:1.55">${escapeHtml(t).replace(/\n/g, "<br>")}</p>`;
+  const inviteHtml = invite
+    ? p(invite.intro)
+      + `<p style="margin:0 0 16px;padding:12px 14px;background:#f4f4f5;border:1px solid #e4e4e7;border-radius:8px;font-family:Menlo,Consolas,monospace;font-size:14px;word-break:break-all;-webkit-user-select:all;user-select:all">`
+      + `<a href="${escapeHtml(invite.url)}" style="color:#111;text-decoration:none">${escapeHtml(invite.url)}</a></p>`
+      + p(invite.after)
+    : "";
+  const html = `<div style="max-width:560px;margin:0 auto;padding:24px;font-family:Arial,Helvetica,sans-serif;color:#18181b;font-size:15px">`
+    + `<p style="margin:0 0 20px"><img src="${escapeHtml(LOGO_URL)}" alt="Prompt Launchpad" width="56" height="56" style="display:block;border:0"></p>`
+    + body.split("\n\n").map(p).join("")
+    + inviteHtml
+    + links.map(l => `<p style="margin:0 0 16px"><a href="${escapeHtml(l.url)}" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:8px">${escapeHtml(l.label)}</a></p>`).join("")
+    + `<p style="margin:24px 0 4px;font-weight:bold">${SIGN_OFF}</p>`
+    + `<p style="margin:0;font-size:12px;color:#71717a"><a href="${escapeHtml(unsubscribe)}" style="color:#71717a">Opt out of the waitlist</a></p>`
+    + `</div>`;
   return { subject, text, html };
 }
 
@@ -211,14 +238,18 @@ export function emailContent(config: DeliveryConfig, job: DeliveryJob) {
   if (job.kind === "welcome") {
     if (!job.referral_code || !REF_CODE.test(job.referral_code)) throw new Error("email_unavailable");
     const invite = `${config.site_url}/?ref=${encodeURIComponent(job.referral_code)}`;
+    const referralCard = `${config.site_url}/#refer`;
     const body = [
       "Your email is confirmed and you're on the Prompt Launchpad waitlist.",
-      `Your personal invite link:\n${invite}`,
-      `How it works:\n${HOW_IT_WORKS.map(line => `- ${line}`).join("\n")}`,
-      REFERRAL_COUNTS_WHEN,
-      EMAIL_TERMS,
+      `Referrals in short:\n${HOW_IT_WORKS.map(line => `- ${line}`).join("\n")}\n${REFERRAL_COUNTS_WHEN}`,
     ].join("\n\n");
-    return message("You're on the Prompt Launchpad waitlist", body, [{ label: "Your invite link", url: invite }], unsubscribe);
+    return message(
+      "You're on the Prompt Launchpad waitlist",
+      body,
+      [{ label: "See the referral card on the site", url: referralCard }, { label: "Open your invite link", url: invite }],
+      unsubscribe,
+      { intro: "Your personal invite link (select and copy):", url: invite, after: EMAIL_TERMS },
+    );
   }
 
   if (!job.token || !CONFIRM_TOKEN.test(job.token)) throw new Error("email_unavailable");

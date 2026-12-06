@@ -167,3 +167,18 @@ test('welcome email: signup confirmed, personal link, the referral card steps, w
   assert.doesNotMatch(mail.text, /#confirm=|queue|boost|early[- ]access/i);
   assert.throws(() => emailContent(configured, job({ kind: 'welcome', token: null, referral_code: null })), /email_unavailable/);
 });
+
+test('emails are branded: logo, sign-off, link to the referral card, personal link easy to copy, no personal details', async () => {
+  const welcome = emailContent(configured, job({ kind: 'welcome', token: null, referral_code: 'ABCD2345' }));
+  const confirm = emailContent(configured, job({ referred: false }));
+  for (const mail of [welcome, confirm]) {
+    assert.ok(mail.html.includes(`src="${origin}/assets/prompt-launchpad-logo.png"`));
+    assert.match(mail.text, /\nPrompt Launchpad\nOpt out:/);
+    assert.doesNotMatch(mail.text + mail.html, /eliot|reybenguigui|gmail|@/i);
+  }
+  assert.ok(welcome.text.includes(`${origin}/#refer`));
+  assert.ok(welcome.html.includes(`href="${origin}/#refer"`));
+  // The personal link sits alone on its own line, and in a select-all box in HTML.
+  assert.ok(welcome.text.split('\n').includes(`${origin}/?ref=ABCD2345`));
+  assert.match(welcome.html, /user-select:all[^>]*><a href="[^"]*\?ref=ABCD2345"/);
+});
