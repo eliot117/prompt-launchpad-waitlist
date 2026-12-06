@@ -7,8 +7,8 @@
  *     confirmed friend, a one-time 2-month bonus at 10 so the total is 12 months free,
  *     and 1 month free for the friend when they subscribe;
  *   - the free months are the only reward: no other perk is offered or implied;
- *   - standing terms beside the counter: not cash, non-transferable, revocable for
- *     fraud or if a referral is later removed, honored at launch.
+ *   - standing terms beside the counter: not cash, non-transferable, honored at launch
+ *     (Eliot dropped the public "revocable" term).
  *
  * Nothing live renders this copy. Only the unwired components/PendingCreditCounter.tsx
  * imports it. The existing "rewards inactive" banner in components/ReferAndEarn.tsx
@@ -22,11 +22,11 @@ const months = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
 
 export const FREE_MONTHS_PHRASE = "free when plans open";
 
-/** The four standing terms, in the order Eliot listed them. */
-export const STANDING_TERMS = ["Not cash", "Non-transferable", "Revocable for fraud or if a referral is later removed", "Honored at launch"] as const;
+/** The three standing terms, in the order Eliot listed them. */
+export const STANDING_TERMS = ["Not cash", "Non-transferable", "Honored at launch"] as const;
 
 export const TERMS_SENTENCE =
-  "Free months are not cash, can't be transferred, and can be revoked if a referral turns out to be fraudulent or is later removed. They are honored at launch, when plans open. Nothing is charged or applied today.";
+  "Free months are not cash and can't be transferred. They are honored at launch, when plans open. Nothing is charged or applied today.";
 
 export const DRAFT_COPY = {
   counterTitle: "Your free months",

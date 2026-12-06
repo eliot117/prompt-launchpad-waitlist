@@ -197,7 +197,7 @@ function escapeHtml(text: string) {
  * tests/referral-rewards-copy.test.mjs keeps the terms in step with lib/.
  */
 export const EMAIL_TERMS =
-  "Free months are not cash, can't be transferred, can be revoked if a referral turns out to be fraudulent or is later removed, and are honored at launch, when plans open. Nothing is charged today.";
+  "Free months are not cash, can't be transferred, and are honored at launch, when plans open. Nothing is charged today.";
 
 /** The four "How it works" lines from the referral card (components/ReferAndEarn.tsx). */
 export const HOW_IT_WORKS = [
