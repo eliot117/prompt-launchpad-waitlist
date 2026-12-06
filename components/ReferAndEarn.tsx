@@ -97,6 +97,7 @@ export default function ReferAndEarn({ referralLink }: Props) {
 
   return (
     <div
+      id="refer"
       style={{
         width: "100%",
         background: "#ffffff",
@@ -261,7 +262,7 @@ export default function ReferAndEarn({ referralLink }: Props) {
                 flex: 1,
                 display: "flex",
                 alignItems: "center",
-                justifyContent: "center",
+                justifyContent: "flex-start",
                 fontSize: 13,
                 fontWeight: 600,
                 letterSpacing: 0.3,
@@ -276,7 +277,10 @@ export default function ReferAndEarn({ referralLink }: Props) {
                 transition: "opacity 0.15s ease",
               }}
             >
-              {display}
+              {/* Auto side margins centre short text, but collapse to zero when the
+                  link is longer than the box, so it always starts at the left edge
+                  and only its right end is clipped (never spilling outside the box). */}
+              <span style={{ margin: "0 auto", whiteSpace: "nowrap" }}>{display}</span>
             </div>
             <button
               type="button"
