@@ -23,10 +23,12 @@ test("draft copy uses plain free-month wording that matches the live card, and o
   assert.doesNotMatch(all, /queue|boost|early[- ]access|earlier access|first paid months|credit toward/i);
 });
 
-test("standing terms are exactly Eliot's four, in order, and the sentence covers each", () => {
-  assert.deepEqual([...STANDING_TERMS], ["Not cash", "Non-transferable", "Revocable for fraud or if a referral is later removed", "Honored at launch"]);
+test("standing terms are exactly Eliot's three, in order, and the sentence covers each", () => {
+  assert.deepEqual([...STANDING_TERMS], ["Not cash", "Non-transferable", "Honored at launch"]);
   assert.match(TERMS_SENTENCE, /not cash/i); assert.match(TERMS_SENTENCE, /can't be transferred/i);
-  assert.match(TERMS_SENTENCE, /revoked .*fraudulent or is later removed/i); assert.match(TERMS_SENTENCE, /honored at launch/i);
+  assert.match(TERMS_SENTENCE, /honored at launch/i);
+  // Eliot dropped the public "revocable" term: it must not reappear in the terms.
+  assert.doesNotMatch(TERMS_SENTENCE + STANDING_TERMS.join(" "), /revoc|fraud|later removed/i);
 });
 
 test("amounts shown in copy come from the single constants block", () => {
@@ -39,9 +41,10 @@ test("amounts shown in copy come from the single constants block", () => {
 });
 
 test("email terms and website terms say the same thing", () => {
-  for (const phrase of ["not cash", "can't be transferred", "can be revoked", "fraudulent", "later removed", "honored at launch", "nothing is charged"]) {
+  for (const phrase of ["not cash", "can't be transferred", "honored at launch", "nothing is charged"]) {
     assert.ok(EMAIL_TERMS.toLowerCase().includes(phrase), `email: ${phrase}`);
   }
+  assert.ok(!/revoc|fraud|later removed/i.test(EMAIL_TERMS), "email must not promise revocation");
   assert.ok(!/queue|boost|early[- ]access|earlier access/i.test(EMAIL_TERMS));
 });
 
