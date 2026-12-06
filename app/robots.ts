@@ -7,9 +7,10 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      // /verify and /confirm carry single-use tokens in the query string — there
-      // is nothing to index and a crawler hitting one would burn it.
-      disallow: ["/verify", "/confirm"],
+      // /verify, /confirm and /unsubscribe carry single-use tokens in the query string.
+      // GET only renders a form (it never consumes a token) and the pages send noindex,
+      // so this is defence in depth: there is nothing here to index.
+      disallow: ["/verify", "/confirm", "/unsubscribe"],
     },
     sitemap: `${SITE_URL}/sitemap.xml`,
   };

@@ -77,6 +77,7 @@ export default function InviteLinkRequest() {
           placeholder="Enter your email"
           aria-label="Email address for your invite link"
           aria-describedby="invite-status"
+          aria-invalid={isError || undefined}
           style={{ flex: 1, minWidth: 0, height: 36, boxSizing: "border-box", padding: "0 14px", borderRadius: 999, border: `1px solid ${isError ? "#d64545" : "#141416"}`, background: "#f0f1f4", fontSize: 13, fontFamily: "inherit", outline: "none" }}
         />
         <button
@@ -88,7 +89,7 @@ export default function InviteLinkRequest() {
           {pending ? DRAFT_COPY.invitePending : DRAFT_COPY.inviteButton}
         </button>
       </div>
-      <p id="invite-status" role={isError ? "alert" : "status"} aria-live="polite" style={{ margin: "8px 0 0", minHeight: 16, fontSize: 12, color: isError ? "#b42318" : "#003a42" }}>
+      <p id="invite-status" role="status" aria-live="polite" style={{ margin: "8px 0 0", minHeight: 16, fontSize: 12, color: isError ? "#b42318" : "#003a42" }}>
         {message}
       </p>
     </div>
