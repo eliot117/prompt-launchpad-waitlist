@@ -9,6 +9,7 @@ const migrations = await Promise.all([
   '20261010212844_waitlist_verified_count_privacy.sql',
   '20261011053740_waitlist_direct_capture.sql',
   '20261206120000_referral_rewards_verified_credits.sql',
+  '20261207090000_waitlist_delivery_gmail_smtp.sql',
 ].map((name) => readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), 'utf8')));
 const reference = await readFile(new URL('./live-schema-reference.sql', import.meta.url), 'utf8');
 const fixture = `
@@ -638,4 +639,20 @@ test('visitor roles cannot read, write or call anything new; only the service ro
     }
     assert.equal((await db.query("select count(*)::int as n from pg_policies where schemaname='public'")).rows[0].n, 0);
   } finally { await db.close(); }
+});
+
+test('delivery config: Gmail SMTP secrets win when present, Resend is the fallback, SITE_URL always required', async () => {
+  const db = await database({ configured: false });
+  await assert.rejects(rpc(db, 'waitlist_delivery_config'), /delivery_not_configured/);
+  await db.exec("insert into vault.decrypted_secrets values ('SITE_URL','https://prompt-launchpad-waitlist.vercel.app/'),('SMTP_USER','sender@example.invalid')");
+  await assert.rejects(rpc(db, 'waitlist_delivery_config'), /delivery_not_configured/, 'user without password is not configured');
+  await db.exec("insert into vault.decrypted_secrets values ('SMTP_APP_PASSWORD','abcd efgh ijkl mnop')");
+  const smtp = await rpc(db, 'waitlist_delivery_config');
+  assert.equal(smtp.provider, 'smtp'); assert.equal(smtp.smtp_user, 'sender@example.invalid');
+  assert.equal(smtp.site_url, 'https://prompt-launchpad-waitlist.vercel.app'); assert.equal(smtp.smtp_from_name, null);
+  await db.exec("insert into vault.decrypted_secrets values ('RESEND_API_KEY','re_x'),('RESEND_FROM_EMAIL','T <t@example.invalid>')");
+  assert.equal((await rpc(db, 'waitlist_delivery_config')).provider, 'smtp', 'SMTP takes precedence');
+  await db.exec("delete from vault.decrypted_secrets where name like 'SMTP_%'");
+  const resend = await rpc(db, 'waitlist_delivery_config');
+  assert.equal(resend.provider, 'resend'); assert.equal(resend.api_key, 're_x');
 });
