@@ -99,6 +99,12 @@ export default function Home() {
         if (!result.referralCode) return;
         saveInviteCode(result.referralCode);
         setInviteCode(result.referralCode);
+        // Land on the referral card, where the personal link is. Wait a frame so the
+        // card has re-rendered with the link before measuring.
+        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        requestAnimationFrame(() => {
+          document.getElementById("refer")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+        });
       })
       .catch(() => {
         // The personal link is also in the welcome email; nothing to show here.
