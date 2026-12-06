@@ -17,6 +17,10 @@
 -- Apply only to a Supabase branch until Eliot approves the live project. Existing
 -- rows, referral_count values and opt-outs are preserved; nothing is recomputed.
 
+-- Explicit transaction: new functions never exist without their revokes, even when the
+-- runner would otherwise apply statements one by one. A failure leaves nothing behind.
+begin;
+
 do $$
 begin
   if to_regclass('public.waitlist') is null
@@ -570,19 +574,24 @@ end $$;
 create function public.erase_waitlist_subject(p_email text) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare
-  v_email text:=lower(btrim(p_email)); v_id uuid; v_events uuid[]; v_ledger integer; v_ev integer;
+  v_email text:=lower(btrim(p_email)); v_id uuid; v_code text; v_events uuid[]; v_ledger integer; v_ev integer;
 begin
-  select id into v_id from public.waitlist where email=v_email for update;
+  select id,referral_code into v_id,v_code from public.waitlist where email=v_email for update;
   if v_id is null then return jsonb_build_object('status','not_found'); end if;
-  perform set_config('waitlist.erasure','on',true);
   select coalesce(array_agg(id),'{}') into v_events from public.waitlist_referral_events
     where referred_id=v_id or referrer_id=v_id;
+  -- A referrer loses this referral from their count only if it still counted
+  -- (fraud revocation already lowered it once).
+  update public.waitlist w set referral_count=greatest(0,referral_count-1)
+    where w.id in (select e.referrer_id from public.waitlist_referral_events e where e.referred_id=v_id
+      and exists(select 1 from public.waitlist_credit_ledger l where l.referral_event_id=e.id
+        and l.beneficiary_role='referrer' and l.kind='plan_credit' and l.status<>'revoked'));
+  perform set_config('waitlist.erasure','on',true);
   delete from public.waitlist_credit_ledger where referral_event_id=any(v_events) or beneficiary_id=v_id;
   get diagnostics v_ledger=row_count;
-  -- Referrers of erased friends lose that referral from their count; people this person
-  -- referred keep their own rows but lose the link back.
-  update public.waitlist w set referral_count=greatest(0,referral_count-1)
-    where w.id in (select referrer_id from public.waitlist_referral_events where referred_id=v_id);
+  -- People this person referred keep their own rows but lose the link back, and the
+  -- erased share code cannot be re-issued to attribute anyone to a new owner.
+  update public.waitlist set referred_by=null where referred_by=v_code;
   delete from public.waitlist_referral_events where id=any(v_events);
   get diagnostics v_ev=row_count;
   delete from public.waitlist_delivery_jobs where waitlist_id=v_id;
@@ -602,6 +611,11 @@ begin
   foreach v in array array['waitlist_program_settings','waitlist_credit_ledger','waitlist_erasure_log'] loop
     execute format('alter table public.%I enable row level security',v);
     execute format('revoke all on table public.%I from public, anon, authenticated',v);
+    if v='waitlist_credit_ledger' then
+      -- Only the definer functions may change the ledger, so the erasure bypass is not
+      -- reachable with a bare service-role connection.
+      execute 'revoke update, delete, truncate on table public.waitlist_credit_ledger from service_role';
+    end if;
     for p in select policyname from pg_policies where schemaname='public' and tablename=v loop
       execute format('drop policy %I on public.%I',p.policyname,v);
     end loop;
@@ -617,3 +631,5 @@ begin
     execute format('grant execute on function %s to service_role',f.signature);
   end loop;
 end $$;
+
+commit;

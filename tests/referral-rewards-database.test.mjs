@@ -481,6 +481,32 @@ test('erasure removes the person, their jobs, events and ledger rows through one
   } finally { await db.close(); }
 });
 
+test('erasing a referrer clears the link on friends, never double-lowers counts, and the bare service role cannot touch the ledger', async () => {
+  const db = await database();
+  try {
+    const referrer = await verifiedReferrer(db);
+    await confirmedFriend(db, referrer, 'f1@example.invalid');
+    const second = await confirmedFriend(db, referrer, 'f2@example.invalid');
+    assert.ok(second.confirmed);
+    assert.equal((await row(db, referrer.email)).referral_count, 2);
+    // Fraud-revoke friend 2's referral (count drops to 1), then erase friend 2: count must stay 1.
+    const ev = (await db.query("select e.id from public.waitlist_referral_events e join public.waitlist w on w.id=e.referred_id where w.email='f2@example.invalid'")).rows[0].id;
+    await rpc(db, 'revoke_referral_credit', [ev, 'test fraud']);
+    assert.equal((await row(db, referrer.email)).referral_count, 1);
+    await rpc(db, 'erase_waitlist_subject', ['f2@example.invalid']);
+    assert.equal((await row(db, referrer.email)).referral_count, 1, 'a revoked referral is not subtracted twice');
+    // service_role cannot update or delete the ledger directly.
+    for (const privilege of ['UPDATE', 'DELETE', 'TRUNCATE']) {
+      assert.equal((await db.query('select has_table_privilege($1,$2,$3) as ok', ['service_role', 'public.waitlist_credit_ledger', privilege])).rows[0].ok, false, privilege);
+    }
+    // Erase the referrer: friend 1 keeps their row but loses the dangling referral code.
+    assert.equal((await row(db, 'f1@example.invalid')).referred_by, referrer.code);
+    assert.equal((await rpc(db, 'erase_waitlist_subject', [referrer.email])).status, 'erased');
+    assert.equal((await row(db, 'f1@example.invalid')).referred_by, null);
+    assert.equal(await count(db, 'waitlist_credit_ledger'), 0);
+  } finally { await db.close(); }
+});
+
 test('migration aborts rather than guess when existing events collide on canonical email', async () => {
   const db = new PGlite();
   try {
