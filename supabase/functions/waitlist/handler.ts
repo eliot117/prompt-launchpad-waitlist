@@ -262,7 +262,7 @@ export function emailContent(config: DeliveryConfig, job: DeliveryJob) {
       body,
       [{ label: "See the referral card on the site", url: referralCard }, { label: "Open your invite link", url: invite }],
       unsubscribe,
-      { intro: "Your personal invite link (select and copy):", url: invite, after: EMAIL_TERMS },
+      { intro: "Your personal invite link (select and copy). Share it with friends; it never expires:", url: invite, after: EMAIL_TERMS },
     );
   }
 
@@ -271,8 +271,12 @@ export function emailContent(config: DeliveryConfig, job: DeliveryJob) {
   // the fragment, so it never reaches server logs or a Referer header.
   const link = `${config.site_url}/#confirm=${encodeURIComponent(job.token)}`;
   const lead = job.referred
-    ? "Confirm your email to finish joining Prompt Launchpad. You came through a friend's invite link: confirming your email is what makes their referral count. Once you confirm, you'll also get your own personal invite link."
-    : "Confirm your email to finish joining Prompt Launchpad. Once you confirm, you'll get your personal invite link.";
-  const body = `${lead}\n\nThis link works once and expires in 24 hours. If you didn't ask for this, ignore it or opt out below.`;
+    ? "Confirm your email to finish joining Prompt Launchpad. You came through a friend's invite link: confirming your email is what makes their referral count."
+    : "Confirm your email to finish joining Prompt Launchpad.";
+  const body = [
+    `${lead} Use the Confirm email button below. It is a one-time confirmation link and expires in 24 hours.`,
+    "Your personal invite link is a different link. Once you confirm, it appears in the referral section of the site and we email it to you. It is yours to share and it never expires.",
+    "If you didn't ask for this, ignore it or opt out below.",
+  ].join("\n\n");
   return message("Confirm your email for Prompt Launchpad", body, [{ label: "Confirm email", url: link }], unsubscribe);
 }
