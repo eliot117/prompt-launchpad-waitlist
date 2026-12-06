@@ -31,16 +31,20 @@ test("the confirmation link is read only from an exact #confirm=<64 hex> fragmen
 
 test("only a well-formed proven code is saved, and storage failures never break the page", () => {
   const store = memoryStorage();
-  assert.equal(invite.savedInviteCode(store), null);
-  invite.saveInviteCode(store, "bad code&x=1");
-  assert.equal(invite.savedInviteCode(store), null);
-  invite.saveInviteCode(store, "ABCD2345");
-  assert.equal(invite.savedInviteCode(store), "ABCD2345");
+  const get = () => store;
+  assert.equal(invite.savedInviteCode(get), null);
+  invite.saveInviteCode("bad code&x=1", get);
+  assert.equal(invite.savedInviteCode(get), null);
+  invite.saveInviteCode("ABCD2345", get);
+  assert.equal(invite.savedInviteCode(get), "ABCD2345");
   store.data.set(invite.INVITE_KEY, "<script>");
-  assert.equal(invite.savedInviteCode(store), null, "a tampered value is ignored");
-  const broken = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
-  assert.equal(invite.savedInviteCode(broken), null);
-  assert.doesNotThrow(() => invite.saveInviteCode(broken, "ABCD2345"));
+  assert.equal(invite.savedInviteCode(get), null, "a tampered value is ignored");
+  // Blocked storage throws on access itself (SecurityError), not only on getItem.
+  const blocked = () => { throw new Error("SecurityError"); };
+  assert.equal(invite.savedInviteCode(blocked), null);
+  assert.doesNotThrow(() => invite.saveInviteCode("ABCD2345", blocked));
+  // With no window at all (server render), the default getter fails safely too.
+  assert.equal(invite.savedInviteCode(), null);
   assert.equal(buildReferralLink(PRODUCTION_ORIGIN, "ABCD2345"), "https://prompt-launchpad-waitlist.vercel.app/?ref=ABCD2345");
 });
 
@@ -50,7 +54,9 @@ test("homepage: background confirm is flag-gated, strips the token, and feeds th
   assert.match(effect, /if \(!referralRewardsEnabled\(\)\) return;/);
   assert.match(effect, /confirmTokenFromHash\(window\.location\.hash\)/);
   assert.ok(effect.indexOf("history.replaceState") < effect.indexOf("confirmReferralToken(token)"), "token leaves the address bar before the request");
-  assert.match(effect, /if \(cancelled \|\| !result\.referralCode\) return;/);
+  assert.match(effect, /if \(!result\.referralCode\) return;/);
+  assert.doesNotMatch(effect, /cancelled/, "StrictMode: a cleanup flag would drop the only result of a single-use token");
+  assert.doesNotMatch(effect, /\blocalStorage\b/, "storage is only touched inside the helpers' try");
   assert.ok(page.includes("const referralLink = referralRewardsEnabled() ? buildReferralLink(PRODUCTION_ORIGIN, inviteCode) : null;"));
   assert.ok(page.includes("<ReferAndEarn referralLink={referralLink} />"));
   assert.ok(page.includes("<SignupsRoadmap totalSignups={totalSignups} referralLink={referralLink} />"));

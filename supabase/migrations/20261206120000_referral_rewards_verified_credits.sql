@@ -358,11 +358,12 @@ begin
       update public.waitlist set joined_at=now(),consent_recorded_at=now(),consent_version='waitlist-direct-v2'
         where id=v_row.id;
     end if;
-    -- A resubmission by someone who has not confirmed yet re-offers the confirmation
-    -- email (cooldown and attempt ceiling apply). Confirmed people already received
-    -- their personal link by email, so nothing is sent again.
-    if public.waitlist_rewards_enabled() and not v_row.email_verified and v_row.unsubscribed_at is null then
-      v_job:=public.issue_referral_confirmation_job(v_row.id);
+    -- A resubmission re-offers whichever email is still owed (cooldown and attempt
+    -- ceiling apply): the confirmation if not confirmed yet, otherwise a welcome email
+    -- that never went out. Once the welcome email is sent, nothing is sent again.
+    if public.waitlist_rewards_enabled() and v_row.unsubscribed_at is null then
+      v_job:=case when v_row.email_verified then public.issue_waitlist_welcome_job(v_row.id)
+                  else public.issue_referral_confirmation_job(v_row.id) end;
       if v_job is not null then return jsonb_build_object('status','accepted','job',v_job); end if;
     end if;
     return jsonb_build_object('status','accepted');
@@ -418,30 +419,39 @@ language sql stable security definer set search_path='' as $$
     'friend_months',public.waitlist_setting('friend_months'))
 $$;
 
--- Second email, sent once after the first confirmation: signup confirmed, the
--- personal invite link, and how referrals work.
+-- Second email after the first confirmation: signup confirmed, the personal invite
+-- link, and how referrals work. One welcome job per person, retried under the same
+-- rules as the confirmation mail (5-minute cooldown, at most 3 attempts), so a job
+-- parked while Vault was empty, or a failed send, goes out on a later signup attempt.
 create function public.issue_waitlist_welcome_job(p_waitlist_id uuid) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare v_row public.waitlist%rowtype; v_job public.waitlist_delivery_jobs%rowtype; v_unsubscribe text;
 begin
-  select * into v_row from public.waitlist where id=p_waitlist_id;
+  select * into v_row from public.waitlist where id=p_waitlist_id for update;
   if not found or v_row.unsubscribed_at is not null or not v_row.email_verified then return null; end if;
-  if exists(select 1 from public.waitlist_delivery_jobs where waitlist_id=v_row.id and kind='welcome') then return null; end if;
-  select unsubscribe_token into v_unsubscribe from public.waitlist_delivery_jobs
-    where waitlist_id=v_row.id order by created_at desc,id desc limit 1;
-  if v_unsubscribe is null then
-    v_unsubscribe:=replace(gen_random_uuid()::text||gen_random_uuid()::text,'-','');
-    update public.waitlist set unsubscribe_token_hash=encode(sha256(convert_to(v_unsubscribe,'UTF8')),'hex') where id=v_row.id;
+  select * into v_job from public.waitlist_delivery_jobs where waitlist_id=v_row.id and kind='welcome'
+    order by created_at desc,id desc limit 1 for update;
+  if v_job.id is null then
+    select unsubscribe_token into v_unsubscribe from public.waitlist_delivery_jobs
+      where waitlist_id=v_row.id order by created_at desc,id desc limit 1;
+    if v_unsubscribe is null then
+      v_unsubscribe:=replace(gen_random_uuid()::text||gen_random_uuid()::text,'-','');
+      update public.waitlist set unsubscribe_token_hash=encode(sha256(convert_to(v_unsubscribe,'UTF8')),'hex') where id=v_row.id;
+    end if;
+    insert into public.waitlist_delivery_jobs(waitlist_id,kind,unsubscribe_token)
+      values(v_row.id,'welcome',v_unsubscribe) returning * into v_job;
+  end if;
+  if v_job.status in ('sent','suppressed') or v_job.attempts>=3 or v_job.last_attempt_at>now()-interval '5 minutes' then
+    return null;
   end if;
   if not public.waitlist_delivery_ready() then
-    insert into public.waitlist_delivery_jobs(waitlist_id,kind,unsubscribe_token) values(v_row.id,'welcome',v_unsubscribe);
     raise notice 'welcome email skipped: RESEND_API_KEY / RESEND_FROM_EMAIL / SITE_URL are not set in Vault';
     return null;
   end if;
-  insert into public.waitlist_delivery_jobs(waitlist_id,kind,unsubscribe_token,status,attempts,last_attempt_at)
-    values(v_row.id,'welcome',v_unsubscribe,'sending',1,now()) returning * into v_job;
+  update public.waitlist_delivery_jobs set status='sending',attempts=attempts+1,last_attempt_at=now()
+    where id=v_job.id returning * into v_job;
   return jsonb_build_object('id',v_job.id,'to',v_row.email,'kind','welcome','token',null,
-    'referral_code',v_row.referral_code,'unsubscribe_token',v_unsubscribe,'referred',v_row.referred_by is not null);
+    'referral_code',v_row.referral_code,'unsubscribe_token',v_job.unsubscribe_token,'referred',v_row.referred_by is not null);
 end $$;
 
 create function public.confirm_referral_token(p_token text) returns jsonb
@@ -522,7 +532,12 @@ language sql stable security definer set search_path='' as $$
   select jsonb_build_object('status','invalid')
 $$;
 revoke all on function public.verify_waitlist_token(text) from public, anon, authenticated, service_role;
-revoke all on function public.request_waitlist_signup(text,text,text) from public, anon, authenticated, service_role;
+do $$
+begin
+  if to_regprocedure('public.request_waitlist_signup(text,text,text)') is not null then
+    revoke all on function public.request_waitlist_signup(text,text,text) from public, anon, authenticated, service_role;
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 10c. Raw tokens do not outlive the send: once a job is sent, or has spent its

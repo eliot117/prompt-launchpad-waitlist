@@ -15,25 +15,28 @@ const CONFIRM_HASH_RE = /^#confirm=([a-f0-9]{64})$/;
 const CODE_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
+/** A getter, because merely reading window.localStorage throws where storage is blocked. */
+type StorageGetter = () => StorageLike;
+const browserStorage: StorageGetter = () => window.localStorage;
 
 /** The confirmation token in a `#confirm=` fragment, or null. */
 export function confirmTokenFromHash(hash: string): string | null {
   return CONFIRM_HASH_RE.exec(hash)?.[1] ?? null;
 }
 
-export function savedInviteCode(storage: StorageLike): string | null {
+export function savedInviteCode(getStorage: StorageGetter = browserStorage): string | null {
   try {
-    const code = storage.getItem(INVITE_KEY);
+    const code = getStorage().getItem(INVITE_KEY);
     return code && CODE_RE.test(code) ? code : null;
   } catch {
     return null;
   }
 }
 
-export function saveInviteCode(storage: StorageLike, code: string): void {
+export function saveInviteCode(code: string, getStorage: StorageGetter = browserStorage): void {
   if (!CODE_RE.test(code)) return;
   try {
-    storage.setItem(INVITE_KEY, code);
+    getStorage().setItem(INVITE_KEY, code);
   } catch {
     // Storage unavailable: the link still shows for this visit and is in the welcome email.
   }

@@ -86,24 +86,23 @@ export default function Home() {
   // the token out of the address bar, and keep the proven code for the invite row.
   useEffect(() => {
     if (!referralRewardsEnabled()) return;
-    const saved = savedInviteCode(localStorage);
+    const saved = savedInviteCode();
     if (saved) setInviteCode(saved);
     const token = confirmTokenFromHash(window.location.hash);
     if (!token) return;
+    // The hash is gone after this line, so a second effect run (React StrictMode in
+    // dev) finds no token and the single-use link is spent exactly once. No cleanup
+    // flag: the result must be kept even if that first run was "cleaned up".
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    let cancelled = false;
     confirmReferralToken(token)
       .then((result) => {
-        if (cancelled || !result.referralCode) return;
-        saveInviteCode(localStorage, result.referralCode);
+        if (!result.referralCode) return;
+        saveInviteCode(result.referralCode);
         setInviteCode(result.referralCode);
       })
       .catch(() => {
         // The personal link is also in the welcome email; nothing to show here.
       });
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   const refreshCount = useCallback(async () => {

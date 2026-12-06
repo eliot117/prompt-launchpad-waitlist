@@ -206,12 +206,14 @@ test('confirming once queues one welcome email with the personal code; confirmed
     assert.equal(confirmed.job.unsubscribe_token, signup.job.unsubscribe_token, 'one opt-out link for both emails');
     // Replaying the link learns nothing and queues nothing.
     assert.deepEqual(await confirm(db, signup.job.token), { status: 'already_used' });
-    // Signing up again after confirming sends nothing: the link is already in their inbox.
+    // Once the welcome email is sent, signing up again sends nothing.
+    await rpc(db, 'record_waitlist_delivery', [confirmed.job.id, true, 'resend-1']);
+    await db.query("update public.waitlist_delivery_jobs set last_attempt_at=now()-interval '6 minutes'");
     assert.deepEqual(await capture(db, 'welcome@example.invalid'), { status: 'accepted' });
     assert.equal(await count(db, 'waitlist_delivery_jobs', "kind='welcome'"), 1);
     assert.equal(await count(db, 'waitlist_delivery_jobs'), 2);
   } finally { await db.close(); }
-  // Without Resend in Vault the welcome job is parked, not attempted.
+  // Without Resend in Vault the welcome job is parked, not attempted, and goes out later.
   const parked = await database({ configured: false });
   try {
     await configure(parked);
@@ -220,7 +222,31 @@ test('confirming once queues one welcome email with the personal code; confirmed
     assert.equal((await confirm(parked, signup.job.token)).job, null);
     const job = (await parked.query("select status,attempts from public.waitlist_delivery_jobs where kind='welcome'")).rows[0];
     assert.deepEqual([job.status, job.attempts], ['pending', 0]);
+    await configure(parked);
+    const later = await capture(parked, 'p@example.invalid');
+    assert.equal(later.job.kind, 'welcome', 'a parked welcome email is offered on the next signup attempt');
+    assert.equal(await count(parked, 'waitlist_delivery_jobs', "kind='welcome'"), 1);
   } finally { await parked.close(); }
+});
+
+test('a failed welcome send is retried after the cooldown, at most three attempts, never duplicated', async () => {
+  const db = await database();
+  try {
+    const signup = await capture(db, 'retry@example.invalid');
+    const first = (await confirm(db, signup.job.token)).job;
+    assert.equal(first.kind, 'welcome');
+    await rpc(db, 'record_waitlist_delivery', [first.id, false, null]);
+    assert.deepEqual(await capture(db, 'retry@example.invalid'), { status: 'accepted' }, 'inside the cooldown');
+    for (let attempt = 2; attempt <= 3; attempt++) {
+      await db.query("update public.waitlist_delivery_jobs set last_attempt_at=now()-interval '6 minutes'");
+      const retry = await capture(db, 'retry@example.invalid');
+      assert.equal(retry.job.id, first.id); assert.equal(retry.job.kind, 'welcome');
+      await rpc(db, 'record_waitlist_delivery', [first.id, false, null]);
+    }
+    await db.query("update public.waitlist_delivery_jobs set last_attempt_at=now()-interval '6 minutes'");
+    assert.deepEqual(await capture(db, 'retry@example.invalid'), { status: 'accepted' }, 'three attempts, then silence');
+    assert.equal(await count(db, 'waitlist_delivery_jobs', "kind='welcome'"), 1);
+  } finally { await db.close(); }
 });
 
 test('resend cooldown and three-attempt ceiling bound email volume per address', async () => {
