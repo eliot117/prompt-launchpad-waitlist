@@ -35,6 +35,8 @@ export const DRAFT_COPY = {
     `Credit toward your first paid months when plans open. Up to ${months(cap)} in total.`,
   perReferral: (per: number = REFERRAL_PROGRAM.referrerMonthsPerReferral) =>
     `Each friend who confirms their email adds ${months(per)} of ${CREDIT_PHRASE}.`,
+  bonusLine: (bonus: number = REFERRAL_PROGRAM.referrerBonusMonths, at: number = REFERRAL_PROGRAM.referrerBonusReferrals) =>
+    `Reach ${at} confirmed friends and a one-time ${months(bonus)} bonus is added, within the same total.`,
   referralsCounted: (n: number) => `${n} ${n === 1 ? "friend" : "friends"} confirmed`,
   boost: (n: number) => `Early-access boost: ${n}`,
   boostExplainer: "Each confirmed friend also moves you earlier in the invite queue, starting now.",

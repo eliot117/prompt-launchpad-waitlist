@@ -46,6 +46,8 @@ insert into public.waitlist_program_settings(key,int_value) values
   ('friend_months',1),
   ('early_access_boosts_per_referral',1),
   ('early_access_boost_cap',12),
+  ('referrer_bonus_months',2),
+  ('referrer_bonus_referrals',10),
   ('referral_rewards_enabled',0);
 comment on table public.waitlist_program_settings is
   'Referral program amounts. Change values here only; ledger rows snapshot what was granted, so edits never rewrite history. lib/referral-rewards.ts mirrors these for static copy and a test fails if they drift.';
@@ -162,7 +164,7 @@ create table public.waitlist_credit_ledger(
   referral_event_id uuid not null references public.waitlist_referral_events(id),
   beneficiary_id uuid not null references public.waitlist(id),
   beneficiary_role text not null check(beneficiary_role in ('referrer','referred')),
-  kind text not null check(kind in ('plan_credit','early_access')),
+  kind text not null check(kind in ('plan_credit','plan_credit_bonus','early_access')),
   amount integer not null check(amount>=0),
   status text not null default 'pending' check(status in ('pending','applied','revoked')),
   note text,
@@ -171,7 +173,7 @@ create table public.waitlist_credit_ledger(
   revoked_at timestamptz,
   revoked_reason text,
   unique(referral_event_id,beneficiary_id,kind),
-  check(kind<>'early_access' or beneficiary_role='referrer'),
+  check(kind not in ('early_access','plan_credit_bonus') or beneficiary_role='referrer'),
   check(status<>'applied' or applied_at is not null),
   check(status<>'revoked' or (revoked_at is not null and revoked_reason is not null))
 );
@@ -200,7 +202,7 @@ create function public.award_referral_rewards() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare
   v_per integer; v_cap integer; v_friend integer; v_boost integer; v_boost_cap integer;
-  v_used integer; v_grant integer;
+  v_used integer; v_grant integer; v_bonus integer; v_threshold integer; v_count integer;
 begin
   -- Rewards paused (the default): the referral is still recorded, nothing is granted.
   if not public.waitlist_rewards_enabled() then return new; end if;
@@ -209,13 +211,29 @@ begin
   v_friend:=public.waitlist_required_setting('friend_months');
   v_boost:=public.waitlist_required_setting('early_access_boosts_per_referral');
   v_boost_cap:=public.waitlist_required_setting('early_access_boost_cap');
+  v_bonus:=public.waitlist_required_setting('referrer_bonus_months');
+  v_threshold:=public.waitlist_required_setting('referrer_bonus_referrals');
   perform pg_advisory_xact_lock(hashtextextended('waitlist:credit:'||new.referrer_id::text,0));
 
   select coalesce(sum(amount),0) into v_used from public.waitlist_credit_ledger
-    where beneficiary_id=new.referrer_id and beneficiary_role='referrer' and kind='plan_credit' and status<>'revoked';
+    where beneficiary_id=new.referrer_id and beneficiary_role='referrer' and kind in ('plan_credit','plan_credit_bonus') and status<>'revoked';
   v_grant:=greatest(0,least(v_per,v_cap-v_used));
   insert into public.waitlist_credit_ledger(referral_event_id,beneficiary_id,beneficiary_role,kind,amount,note)
     values(new.id,new.referrer_id,'referrer','plan_credit',v_grant,case when v_grant<v_per then 'cap_reached' end);
+
+  -- One-time bonus when the referrer reaches the threshold number of live (non-revoked)
+  -- referrals, inside the same overall cap: 10 x 1 + 2 = 12. Granted again only if an
+  -- earlier bonus was revoked and the count has climbed back to the threshold.
+  select count(*) into v_count from public.waitlist_credit_ledger
+    where beneficiary_id=new.referrer_id and beneficiary_role='referrer' and kind='plan_credit' and status<>'revoked';
+  if v_count>=v_threshold and not exists(select 1 from public.waitlist_credit_ledger
+       where beneficiary_id=new.referrer_id and kind='plan_credit_bonus' and status<>'revoked') then
+    select coalesce(sum(amount),0) into v_used from public.waitlist_credit_ledger
+      where beneficiary_id=new.referrer_id and beneficiary_role='referrer' and kind in ('plan_credit','plan_credit_bonus') and status<>'revoked';
+    v_grant:=greatest(0,least(v_bonus,v_cap-v_used));
+    insert into public.waitlist_credit_ledger(referral_event_id,beneficiary_id,beneficiary_role,kind,amount,note)
+      values(new.id,new.referrer_id,'referrer','plan_credit_bonus',v_grant,case when v_grant<v_bonus then 'cap_reached' end);
+  end if;
 
   select coalesce(sum(amount),0) into v_used from public.waitlist_credit_ledger
     where beneficiary_id=new.referrer_id and kind='early_access' and status<>'revoked';
@@ -441,7 +459,7 @@ language sql stable security definer set search_path='' as $$
     'referrals_counted',(select count(distinct l.referral_event_id) from public.waitlist_credit_ledger l
        where l.beneficiary_id=p_waitlist_id and l.beneficiary_role='referrer' and l.kind='plan_credit' and l.status<>'revoked'),
     'pending_months',coalesce((select sum(l.amount) from public.waitlist_credit_ledger l
-       where l.beneficiary_id=p_waitlist_id and l.beneficiary_role='referrer' and l.kind='plan_credit' and l.status='pending'),0),
+       where l.beneficiary_id=p_waitlist_id and l.beneficiary_role='referrer' and l.kind in ('plan_credit','plan_credit_bonus') and l.status='pending'),0),
     'friend_pending_months',coalesce((select sum(l.amount) from public.waitlist_credit_ledger l
        where l.beneficiary_id=p_waitlist_id and l.beneficiary_role='referred' and l.kind='plan_credit' and l.status='pending'),0),
     'early_access_boosts',coalesce((select sum(l.amount) from public.waitlist_credit_ledger l
@@ -509,6 +527,12 @@ begin
   get diagnostics v_changed=row_count;
   if v_changed=0 then return jsonb_build_object('status','already_revoked'); end if;
   update public.waitlist set referral_count=greatest(0,referral_count-1) where id=v_referrer;
+  -- The bonus is for reaching the threshold; falling below it takes the bonus back.
+  if (select count(*) from public.waitlist_credit_ledger where beneficiary_id=v_referrer and beneficiary_role='referrer'
+        and kind='plan_credit' and status<>'revoked')<public.waitlist_required_setting('referrer_bonus_referrals') then
+    update public.waitlist_credit_ledger set status='revoked',revoked_at=now(),revoked_reason='below_bonus_threshold'
+      where beneficiary_id=v_referrer and kind='plan_credit_bonus' and status<>'revoked';
+  end if;
   return jsonb_build_object('status','revoked','rows',v_changed);
 end $$;
 
@@ -589,6 +613,13 @@ begin
   perform set_config('waitlist.erasure','on',true);
   delete from public.waitlist_credit_ledger where referral_event_id=any(v_events) or beneficiary_id=v_id;
   get diagnostics v_ledger=row_count;
+  -- Referrers who fall below the bonus threshold because a friend was erased lose the bonus.
+  update public.waitlist_credit_ledger set status='revoked',revoked_at=now(),revoked_reason='below_bonus_threshold'
+    where kind='plan_credit_bonus' and status<>'revoked' and beneficiary_id in (
+      select referrer_id from public.waitlist_referral_events where referred_id=v_id)
+    and (select count(*) from public.waitlist_credit_ledger l2 where l2.beneficiary_id=waitlist_credit_ledger.beneficiary_id
+         and l2.beneficiary_role='referrer' and l2.kind='plan_credit' and l2.status<>'revoked')
+        <public.waitlist_required_setting('referrer_bonus_referrals');
   -- People this person referred keep their own rows but lose the link back, and the
   -- erased share code cannot be re-issued to attribute anyone to a new owner.
   update public.waitlist set referred_by=null where referred_by=v_code;

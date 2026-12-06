@@ -31,6 +31,9 @@ test("standing terms are exactly Eliot's four, in order, and the sentence covers
 test("amounts shown in copy come from the single constants block", () => {
   assert.match(DRAFT_COPY.counterSubline(), new RegExp(`Up to ${REFERRAL_PROGRAM.referrerMonthsCap} months`));
   assert.match(DRAFT_COPY.perReferral(), new RegExp(`adds ${REFERRAL_PROGRAM.referrerMonthsPerReferral} month of`));
+  assert.match(DRAFT_COPY.bonusLine(), new RegExp(`${REFERRAL_PROGRAM.referrerBonusReferrals} confirmed friends.*${REFERRAL_PROGRAM.referrerBonusMonths} months bonus`));
+  assert.ok(!/free month/i.test(DRAFT_COPY.bonusLine()));
+  assert.equal(REFERRAL_PROGRAM.referrerMonthsPerReferral * REFERRAL_PROGRAM.referrerBonusReferrals + REFERRAL_PROGRAM.referrerBonusMonths, REFERRAL_PROGRAM.referrerMonthsCap, '10 x 1 + 2 = 12');
   assert.equal(DRAFT_COPY.counterValue(1), "1 month pending"); assert.equal(DRAFT_COPY.counterValue(3), "3 months pending");
   assert.deepEqual([REFERRAL_PROGRAM.referrerMonthsPerReferral, REFERRAL_PROGRAM.referrerMonthsCap], [1, 12]);
 });

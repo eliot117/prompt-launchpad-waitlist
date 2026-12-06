@@ -17,6 +17,9 @@ export const REFERRAL_PROGRAM = {
   /** Early-access queue boosts per confirmed referral (immediate, non-monetary). */
   earlyAccessBoostsPerReferral: 1,
   earlyAccessBoostCap: 12,
+  /** One-time bonus months when the referrer reaches `referrerBonusReferrals` live referrals (10 x 1 + 2 = the 12 cap). */
+  referrerBonusMonths: 2,
+  referrerBonusReferrals: 10,
 } as const;
 
 /**

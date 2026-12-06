@@ -305,21 +305,50 @@ test('opted-out addresses are never mailed or reactivated by either entry point'
   } finally { await db.close(); }
 });
 
-test('the cap holds at 12 months and every referral past it is still audited with amount 0', async () => {
+test('flat 1 month per referral, plus a one-time 2-month bonus at the 10th, hard cap 12 (10 x 1 + 2)', async () => {
   const db = await database();
   try {
     const referrer = await verifiedReferrer(db);
-    for (let i = 1; i <= 13; i++) await confirmedFriend(db, referrer, `friend${i}@example.invalid`);
-    const summary = await rpc(db, 'referral_summary', [referrer.id]);
-    assert.equal(summary.pending_months, REFERRAL_PROGRAM.referrerMonthsCap);
+    for (let i = 1; i <= 9; i++) await confirmedFriend(db, referrer, `friend${i}@example.invalid`);
+    assert.equal((await rpc(db, 'referral_summary', [referrer.id])).pending_months, 9, 'flat 1 month each, no 1.2 rate');
+    assert.equal(await count(db, 'waitlist_credit_ledger', "kind='plan_credit_bonus'"), 0, 'no bonus before the 10th');
+    await confirmedFriend(db, referrer, 'friend10@example.invalid');
+    let summary = await rpc(db, 'referral_summary', [referrer.id]);
+    assert.equal(summary.pending_months, 12, '10 x 1 + 2');
+    assert.equal(summary.referrals_counted, 10);
+    const bonus = (await db.query("select amount,status,note from public.waitlist_credit_ledger where kind='plan_credit_bonus'")).rows;
+    assert.deepEqual(bonus, [{ amount: 2, status: 'pending', note: null }], 'exactly one bonus, attached to the 10th referral');
+    for (let i = 11; i <= 13; i++) await confirmedFriend(db, referrer, `friend${i}@example.invalid`);
+    summary = await rpc(db, 'referral_summary', [referrer.id]);
+    assert.equal(summary.pending_months, REFERRAL_PROGRAM.referrerMonthsCap, 'cap holds');
     assert.equal(summary.early_access_boosts, REFERRAL_PROGRAM.earlyAccessBoostCap);
-    assert.equal(summary.referrals_counted, 13, 'the 13th referral is still recorded');
+    assert.equal(summary.referrals_counted, 13, 'referrals past the cap are still recorded');
+    assert.equal(await count(db, 'waitlist_credit_ledger', "kind='plan_credit_bonus'"), 1, 'the bonus is one-time');
     const over = (await db.query(`select kind,amount,note from public.waitlist_credit_ledger
-      where beneficiary_id=$1 and note is not null order by kind`, [referrer.id])).rows;
-    assert.deepEqual(over.map((r) => [r.kind, r.amount, r.note]), [['early_access', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached']]);
+      where beneficiary_id=$1 and note is not null order by kind,created_at`, [referrer.id])).rows;
+    assert.deepEqual(over.map((r) => [r.kind, r.amount, r.note]), [
+      ['early_access', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached']]);
     assert.equal((await row(db, referrer.email)).referral_count, 13);
     // Every friend still gets their own credit: the cap is on the referrer's earnings.
     assert.equal(await count(db, 'waitlist_credit_ledger', `beneficiary_role='referred' and amount=1`), 13);
+  } finally { await db.close(); }
+});
+
+test('the 10-referral bonus is taken back if a referral is revoked or erased, and returns when the count recovers', async () => {
+  const db = await database();
+  try {
+    const referrer = await verifiedReferrer(db);
+    for (let i = 1; i <= 10; i++) await confirmedFriend(db, referrer, `b${i}@example.invalid`);
+    assert.equal((await rpc(db, 'referral_summary', [referrer.id])).pending_months, 12);
+    const eventOf = async (email) => (await db.query("select e.id from public.waitlist_referral_events e join public.waitlist w on w.id=e.referred_id where w.email=$1", [email])).rows[0].id;
+    await rpc(db, 'revoke_referral_credit', [await eventOf('b5@example.invalid'), 'test fraud']);
+    assert.equal((await rpc(db, 'referral_summary', [referrer.id])).pending_months, 9, '9 live referrals: no bonus');
+    assert.equal(await count(db, 'waitlist_credit_ledger', "kind='plan_credit_bonus' and status='revoked' and revoked_reason='below_bonus_threshold'"), 1);
+    await confirmedFriend(db, referrer, 'b11@example.invalid');
+    assert.equal((await rpc(db, 'referral_summary', [referrer.id])).pending_months, 12, 'back to 10 live referrals: bonus granted again, within the cap');
+    // Erasing a referred friend also drops the count below the threshold.
+    await rpc(db, 'erase_waitlist_subject', ['b2@example.invalid']);
+    assert.equal((await rpc(db, 'referral_summary', [referrer.id])).pending_months, 9);
   } finally { await db.close(); }
 });
 
@@ -349,6 +378,8 @@ test('the TypeScript constants used in static copy match the seeded database val
       friend_months: REFERRAL_PROGRAM.friendMonths,
       early_access_boosts_per_referral: REFERRAL_PROGRAM.earlyAccessBoostsPerReferral,
       early_access_boost_cap: REFERRAL_PROGRAM.earlyAccessBoostCap,
+      referrer_bonus_months: REFERRAL_PROGRAM.referrerBonusMonths,
+      referrer_bonus_referrals: REFERRAL_PROGRAM.referrerBonusReferrals,
     });
   } finally { await db.close(); }
 });
