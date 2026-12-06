@@ -652,6 +652,9 @@ test('delivery config: Gmail SMTP secrets win when present, Resend is the fallba
   assert.equal(smtp.site_url, 'https://prompt-launchpad-waitlist.vercel.app'); assert.equal(smtp.smtp_from_name, null);
   await db.exec("insert into vault.decrypted_secrets values ('RESEND_API_KEY','re_x'),('RESEND_FROM_EMAIL','T <t@example.invalid>')");
   assert.equal((await rpc(db, 'waitlist_delivery_config')).provider, 'smtp', 'SMTP takes precedence');
+  for (const role of ['anon', 'authenticated', 'public']) {
+    assert.equal((await db.query(`select has_function_privilege('${role}','public.waitlist_delivery_config()','execute') as ok`)).rows[0].ok, false, `${role} cannot read the delivery config`);
+  }
   await db.exec("delete from vault.decrypted_secrets where name like 'SMTP_%'");
   const resend = await rpc(db, 'waitlist_delivery_config');
   assert.equal(resend.provider, 'resend'); assert.equal(resend.api_key, 're_x');

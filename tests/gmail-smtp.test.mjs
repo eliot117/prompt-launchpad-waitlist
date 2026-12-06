@@ -115,3 +115,24 @@ test('CR/LF inside a password is stripped like any whitespace, so it cannot add 
     assert.ok(!f.log.includes('QUIT') || f.log.at(-1) === 'QUIT', 'only the final QUIT is ever sent');
   } finally { f.server.close(); }
 });
+
+test('a server that never answers is abandoned at the deadline with a code-only error', async () => {
+  const silent = net.createServer((sock) => { sock.on('error', () => {}); });
+  await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+  try {
+    await assert.rejects(sendSmtp(base(silent.address().port, { timeoutMs: 150 })), /^Error: smtp_(timeout|connection_closed)$/);
+  } finally { silent.close(); }
+});
+
+test('a short write is continued until every byte is sent', async () => {
+  const f = await fakeServer();
+  try {
+    const real = connectTo(f.port);
+    const connect = async () => {
+      const conn = await real();
+      return { read: (p) => conn.read(p), close: () => conn.close(), write: (p) => conn.write(p.subarray(0, Math.min(p.length, 7))) };
+    };
+    await sendSmtp(base(f.port, { connect }));
+    assert.ok(f.data().includes('Subject: Confirm your email'));
+  } finally { f.server.close(); }
+});

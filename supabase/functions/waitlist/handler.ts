@@ -100,7 +100,10 @@ export function createHandler(deps: Dependencies) {
       try {
         const providerId = await deps.sendEmail(config!, job);
         await deps.rpc("record_waitlist_delivery", { p_job_id: job.id, p_succeeded: true, p_provider_id: providerId });
-      } catch {
+      } catch (error) {
+        // Only our own code-style SMTP errors are logged (stage and reply code, never a secret).
+        const reason = error instanceof Error ? error.message : "";
+        if (/^smtp_[a-z_]+(_\d{3})?$/.test(reason)) log(`waitlist email failed: ${reason}`);
         await deps.rpc("record_waitlist_delivery", { p_job_id: job.id, p_succeeded: false, p_provider_id: null }).catch(() => {});
       }
     } catch { /* delivery problems must never change the acknowledgement */ }

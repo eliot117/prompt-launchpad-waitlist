@@ -67,9 +67,32 @@ export async function sendSmtp(o: SmtpOptions): Promise<string> {
 
   const now = (o.now ?? (() => new Date()))();
   const messageId = `${crypto.randomUUID()}@${o.user.split("@")[1]}`;
-  const conn = await o.connect(o.host, o.port);
+  const timeoutMs = o.timeoutMs ?? 20000;
+  let conn: SmtpConn | null = null;
+  let timedOut = false;
   let buffer = "";
-  const timer = setTimeout(() => { try { conn.close(); } catch { /* already closed */ } }, o.timeoutMs ?? 20000);
+  // One deadline for the whole exchange, including opening the connection.
+  let expire: (e: Error) => void = () => {};
+  // Rejects at the deadline so a read that close() does not interrupt cannot hang the send.
+  const deadline = new Promise<never>((_, reject) => { expire = reject; });
+  deadline.catch(() => {});
+  const timer = setTimeout(() => { timedOut = true; expire(new Error("smtp_timeout")); try { conn?.close(); } catch { /* already closed */ } }, timeoutMs);
+  const pending = o.connect(o.host, o.port);
+  const opened = await Promise.race([
+    pending,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("smtp_timeout")), timeoutMs + 50)),
+  ]).catch((e) => {
+    // A connection that opens after the deadline must not be left dangling.
+    pending.then((late) => { try { late.close(); } catch { /* already closed */ } }, () => {});
+    clearTimeout(timer);
+    throw e;
+  });
+  conn = opened;
+  const c = opened;
+  async function writeAll(bytes: Uint8Array) {
+    let off = 0;
+    while (off < bytes.length) off += await c.write(bytes.subarray(off));
+  }
 
   async function reply(): Promise<{ code: number }> {
     for (;;) {
@@ -83,13 +106,13 @@ export async function sendSmtp(o: SmtpOptions): Promise<string> {
         }
       }
       const chunk = new Uint8Array(4096);
-      const n = await conn.read(chunk);
-      if (n === null) throw new Error("smtp_connection_closed");
-      buffer += dec.decode(chunk.subarray(0, n));
+      const n = await Promise.race([c.read(chunk), deadline]);
+      if (n === null) throw new Error(timedOut ? "smtp_timeout" : "smtp_connection_closed");
+      buffer += dec.decode(chunk.subarray(0, n), { stream: true });
       if (buffer.length > 65536) throw new Error("smtp_protocol_error");
     }
   }
-  async function send(line: string) { await conn.write(enc.encode(`${line}\r\n`)); }
+  async function send(line: string) { await writeAll(enc.encode(`${line}\r\n`)); }
   async function expect(ok: number[], what: string) {
     const { code } = await reply();
     if (!ok.includes(code)) throw new Error(`smtp_${what}_rejected_${code}`);
@@ -112,12 +135,12 @@ export async function sendSmtp(o: SmtpOptions): Promise<string> {
     await send("DATA");
     await expect([354], "data");
     const mime = buildMime(o, messageId, now).replace(/^\./gm, "..");
-    await conn.write(enc.encode(`${mime}\r\n.\r\n`));
+    await writeAll(enc.encode(`${mime}\r\n.\r\n`));
     await expect([250], "send");
     await send("QUIT").catch(() => {});
     return messageId;
   } finally {
     clearTimeout(timer);
-    try { conn.close(); } catch { /* already closed */ }
+    try { c.close(); } catch { /* already closed */ }
   }
 }
