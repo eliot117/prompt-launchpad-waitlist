@@ -112,7 +112,7 @@ test('invite shares input validation, honeypot, IP and rate-limit behaviour with
 });
 
 test('confirm returns the code and summary only for a freshly proven link', async () => {
-  const summary = { referrals_counted: 1, pending_months: 1, friend_pending_months: 0, early_access_boosts: 1, cap_months: 12, months_per_referral: 1, friend_months: 1 };
+  const summary = { referrals_counted: 1, pending_months: 1, friend_pending_months: 0, cap_months: 12, months_per_referral: 1, friend_months: 1 };
   for (const status of ['verified', 'already_verified']) {
     const h = harness({ results: { confirm_referral_token: { status, referral_code: 'ABCD2345', summary } } });
     const r = await h.request({ action: 'confirm', token });
@@ -135,17 +135,17 @@ test('confirm needs a well-formed 64-hex token and the legacy verify action stay
   assert.equal(r.status, 410); assert.deepEqual(legacy.calls, []);
 });
 
-test('confirmation email: link only, no referral code, wording rules and terms present, no "free month"', async () => {
+test('confirmation email: link only, no referral code, plain free-month wording, terms present, no queue or boost wording', async () => {
   const friend = emailContent(configured, job({ referred: true }));
   const requester = emailContent(configured, job({ referred: false, referral_code: 'SECRET99' }));
   for (const mail of [friend, requester]) {
     assert.match(mail.text, new RegExp(`${origin}/confirm\\?token=${'b'.repeat(64)}`));
     assert.match(mail.text, new RegExp(`${origin}/unsubscribe\\?token=${'c'.repeat(64)}`));
     assert.ok(mail.text.includes(EMAIL_TERMS));
-    assert.doesNotMatch(mail.text + mail.html + mail.subject, /free month|SECRET99/i);
+    assert.doesNotMatch(mail.text + mail.html + mail.subject, /SECRET99|queue|boost|early[- ]access|earlier access|first paid months/i);
     assert.match(mail.text, /expires in 24 hours/);
   }
-  assert.match(friend.text, /credit toward your first paid months when plans open/);
+  assert.match(friend.text, /1 month free for you and for your friend, honored when plans open/);
   assert.match(requester.text, /personal Prompt Launchpad invite link/);
   assert.throws(() => emailContent({ ...configured, site_url: 'https://attacker.example' }, job()), /email_unavailable/);
   assert.ok(!emailContent(configured, job({ to: '<script>' })).html.includes('<script>'));

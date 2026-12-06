@@ -120,7 +120,7 @@ test('happy path: referrer confirms, friend confirms, referral counts once with 
     const referrer = await verifiedReferrer(db);
     assert.match(referrer.code, /^[A-Z0-9]{8}$/);
     const before = await rpc(db, 'referral_summary', [referrer.id]);
-    assert.equal(before.pending_months, 0); assert.equal(before.early_access_boosts, 0);
+    assert.equal(before.pending_months, 0);
 
     const { signup, confirmed } = await confirmedFriend(db, referrer, 'friend@example.invalid');
     assert.equal(signup.status, 'accepted'); assert.equal(signup.job.kind, 'referral_confirmation');
@@ -132,14 +132,13 @@ test('happy path: referrer confirms, friend confirms, referral counts once with 
     assert.equal((await row(db, referrer.email)).referral_count, 1);
     const ledger = (await db.query(`select beneficiary_role,kind,amount,status,note,applied_at from public.waitlist_credit_ledger order by kind,beneficiary_role`)).rows;
     assert.deepEqual(ledger.map((r) => [r.beneficiary_role, r.kind, r.amount, r.status, r.note]), [
-      ['referrer', 'early_access', 1, 'applied', null],
       ['referred', 'plan_credit', 1, 'pending', null],
       ['referrer', 'plan_credit', 1, 'pending', null],
     ]);
-    assert.ok(ledger.find((r) => r.kind === 'early_access').applied_at, 'the perk is effective immediately');
-    assert.equal(ledger.find((r) => r.kind === 'plan_credit').applied_at, null, 'paid-plan credit stays pending until launch');
+    assert.equal(ledger.find((r) => r.kind === 'plan_credit').applied_at, null, 'free months stay pending until launch');
+    assert.deepEqual([...new Set(ledger.map((r) => r.kind))], ['plan_credit'], 'the free months are the only reward kind');
     const after = await rpc(db, 'referral_summary', [referrer.id]);
-    assert.deepEqual(after, { referrals_counted: 1, pending_months: 1, friend_pending_months: 0, early_access_boosts: 1,
+    assert.deepEqual(after, { referrals_counted: 1, pending_months: 1, friend_pending_months: 0,
       cap_months: 12, months_per_referral: 1, friend_months: 1 });
   } finally { await db.close(); }
 });
@@ -321,13 +320,12 @@ test('flat 1 month per referral, plus a one-time 2-month bonus at the 10th, hard
     for (let i = 11; i <= 13; i++) await confirmedFriend(db, referrer, `friend${i}@example.invalid`);
     summary = await rpc(db, 'referral_summary', [referrer.id]);
     assert.equal(summary.pending_months, REFERRAL_PROGRAM.referrerMonthsCap, 'cap holds');
-    assert.equal(summary.early_access_boosts, REFERRAL_PROGRAM.earlyAccessBoostCap);
     assert.equal(summary.referrals_counted, 13, 'referrals past the cap are still recorded');
     assert.equal(await count(db, 'waitlist_credit_ledger', "kind='plan_credit_bonus'"), 1, 'the bonus is one-time');
     const over = (await db.query(`select kind,amount,note from public.waitlist_credit_ledger
       where beneficiary_id=$1 and note is not null order by kind,created_at`, [referrer.id])).rows;
     assert.deepEqual(over.map((r) => [r.kind, r.amount, r.note]), [
-      ['early_access', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached']]);
+      ['plan_credit', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached'], ['plan_credit', 0, 'cap_reached']]);
     assert.equal((await row(db, referrer.email)).referral_count, 13);
     // Every friend still gets their own credit: the cap is on the referrer's earnings.
     assert.equal(await count(db, 'waitlist_credit_ledger', `beneficiary_role='referred' and amount=1`), 13);
@@ -376,8 +374,6 @@ test('the TypeScript constants used in static copy match the seeded database val
       referrer_months_per_referral: REFERRAL_PROGRAM.referrerMonthsPerReferral,
       referrer_months_cap: REFERRAL_PROGRAM.referrerMonthsCap,
       friend_months: REFERRAL_PROGRAM.friendMonths,
-      early_access_boosts_per_referral: REFERRAL_PROGRAM.earlyAccessBoostsPerReferral,
-      early_access_boost_cap: REFERRAL_PROGRAM.earlyAccessBoostCap,
       referrer_bonus_months: REFERRAL_PROGRAM.referrerBonusMonths,
       referrer_bonus_referrals: REFERRAL_PROGRAM.referrerBonusReferrals,
     });
@@ -391,12 +387,12 @@ test('fraud revocation voids every ledger row for a referral, once, and the ledg
     await confirmedFriend(db, referrer, 'fraud@example.invalid');
     const eventId = (await db.query('select id from public.waitlist_referral_events')).rows[0].id;
     await assert.rejects(rpc(db, 'revoke_referral_credit', [eventId, '  ']), /invalid_reason/);
-    assert.deepEqual(await rpc(db, 'revoke_referral_credit', [eventId, 'duplicate inbox farm']), { status: 'revoked', rows: 3 });
+    assert.deepEqual(await rpc(db, 'revoke_referral_credit', [eventId, 'duplicate inbox farm']), { status: 'revoked', rows: 2 });
     assert.deepEqual(await rpc(db, 'revoke_referral_credit', [eventId, 'again']), { status: 'already_revoked' });
     assert.deepEqual(await rpc(db, 'revoke_referral_credit', ['00000000-0000-0000-0000-000000000000', 'x']), { status: 'not_found' });
     assert.equal((await row(db, referrer.email)).referral_count, 0);
     const summary = await rpc(db, 'referral_summary', [referrer.id]);
-    assert.deepEqual([summary.pending_months, summary.early_access_boosts, summary.referrals_counted], [0, 0, 0]);
+    assert.deepEqual([summary.pending_months, summary.referrals_counted], [0, 0]);
     // Revocation frees the cap space but never the unique-email guard: the same inbox cannot be re-credited.
     const again = await capture(db, 'fraud@example.invalid', referrer.code);
     assert.equal(again.job, undefined);
@@ -439,7 +435,7 @@ test('legacy data survives, and the old verify path is retired: no replay, no cr
     await db.exec(`insert into public.waitlist(email,referral_code,email_verified) values('p@example.invalid','PARENT01',true),('c@example.invalid','CHILD001',true);
       insert into public.waitlist_referral_events(referred_id,referrer_id)
         select c.id,p.id from public.waitlist c,public.waitlist p where c.email='c@example.invalid' and p.email='p@example.invalid';`);
-    assert.equal(await count(db, 'waitlist_credit_ledger'), 3);
+    assert.equal(await count(db, 'waitlist_credit_ledger'), 2);
     assert.equal((await db.query('select referred_email_canonical from public.waitlist_referral_events')).rows[0].referred_email_canonical, 'c@example.invalid');
   } finally { await db.close(); }
 });
@@ -497,7 +493,7 @@ test('erasure removes the person, their jobs, events and ledger rows through one
     const referrer = await verifiedReferrer(db);
     const email = referrer.email;
     await confirmedFriend(db, referrer, 'erase-me@example.invalid');
-    assert.equal(await count(db, 'waitlist_credit_ledger'), 3);
+    assert.equal(await count(db, 'waitlist_credit_ledger'), 2);
     await assert.rejects(db.query("delete from public.waitlist_credit_ledger"), /ledger_append_only/);
     const out = await rpc(db, 'erase_waitlist_subject', ['Erase-Me@example.invalid']);
     assert.equal(out.status, 'erased');

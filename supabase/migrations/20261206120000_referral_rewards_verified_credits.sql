@@ -6,12 +6,13 @@
 -- counts only once the REFERRED person confirms their own inbox.
 --
 -- Decisions this encodes (Eliot, 2026-12-06):
---   * Credit is a pending ledger entry ("credit toward your first paid months when
---     plans open"). Nothing here bills or applies anything; no billing system exists.
+--   * A reward is a pending ledger entry of free subscription months, honored when
+--     plans open. Nothing here bills or applies anything; no billing system exists.
 --   * Every credit is an auditable ledger row. This deliberately supersedes the
 --     August "no audit table" rule.
---   * Referrer gets credit (1 month/referral, capped at 12) plus an immediate
---     non-monetary early-access boost. The referred friend gets a mirrored credit.
+--   * Referrer gets 1 free month per verified referral, plus a one-time 2-month bonus
+--     at the 10th, capped at 12 months total. The referred friend gets 1 free month.
+--   * The free months are the only reward; no other perk is granted.
 --   * All amounts and caps live in waitlist_program_settings, nowhere else in SQL.
 --
 -- Apply only to a Supabase branch until Eliot approves the live project. Existing
@@ -44,8 +45,6 @@ insert into public.waitlist_program_settings(key,int_value) values
   ('referrer_months_per_referral',1),
   ('referrer_months_cap',12),
   ('friend_months',1),
-  ('early_access_boosts_per_referral',1),
-  ('early_access_boost_cap',12),
   ('referrer_bonus_months',2),
   ('referrer_bonus_referrals',10),
   ('referral_rewards_enabled',0);
@@ -164,7 +163,7 @@ create table public.waitlist_credit_ledger(
   referral_event_id uuid not null references public.waitlist_referral_events(id),
   beneficiary_id uuid not null references public.waitlist(id),
   beneficiary_role text not null check(beneficiary_role in ('referrer','referred')),
-  kind text not null check(kind in ('plan_credit','plan_credit_bonus','early_access')),
+  kind text not null check(kind in ('plan_credit','plan_credit_bonus')),
   amount integer not null check(amount>=0),
   status text not null default 'pending' check(status in ('pending','applied','revoked')),
   note text,
@@ -173,13 +172,13 @@ create table public.waitlist_credit_ledger(
   revoked_at timestamptz,
   revoked_reason text,
   unique(referral_event_id,beneficiary_id,kind),
-  check(kind not in ('early_access','plan_credit_bonus') or beneficiary_role='referrer'),
+  check(kind<>'plan_credit_bonus' or beneficiary_role='referrer'),
   check(status<>'applied' or applied_at is not null),
   check(status<>'revoked' or (revoked_at is not null and revoked_reason is not null))
 );
 create index waitlist_credit_ledger_beneficiary_idx on public.waitlist_credit_ledger(beneficiary_id,kind,status);
 comment on table public.waitlist_credit_ledger is
-  'Auditable record of every referral reward. plan_credit amount = months of credit toward the first paid months when plans open (status pending until launch; not cash, non-transferable, revocable for fraud). early_access amount = queue boosts, effective immediately (status applied). amount 0 rows record a cap being reached. Rows are never deleted or edited except status moving forward.';
+  'Auditable record of every referral reward. plan_credit / plan_credit_bonus amount = free subscription months (status pending until launch; not cash, non-transferable, revocable for fraud or if a referral is later removed). amount 0 rows record a cap being reached. Rows are never deleted or edited except status moving forward.';
 
 create function public.waitlist_credit_ledger_guard() returns trigger
 language plpgsql set search_path='' as $$
@@ -201,7 +200,7 @@ create trigger waitlist_credit_ledger_guard_trg before update or delete on publi
 create function public.award_referral_rewards() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare
-  v_per integer; v_cap integer; v_friend integer; v_boost integer; v_boost_cap integer;
+  v_per integer; v_cap integer; v_friend integer;
   v_used integer; v_grant integer; v_bonus integer; v_threshold integer; v_count integer;
 begin
   -- Rewards paused (the default): the referral is still recorded, nothing is granted.
@@ -209,8 +208,6 @@ begin
   v_per:=public.waitlist_required_setting('referrer_months_per_referral');
   v_cap:=public.waitlist_required_setting('referrer_months_cap');
   v_friend:=public.waitlist_required_setting('friend_months');
-  v_boost:=public.waitlist_required_setting('early_access_boosts_per_referral');
-  v_boost_cap:=public.waitlist_required_setting('early_access_boost_cap');
   v_bonus:=public.waitlist_required_setting('referrer_bonus_months');
   v_threshold:=public.waitlist_required_setting('referrer_bonus_referrals');
   perform pg_advisory_xact_lock(hashtextextended('waitlist:credit:'||new.referrer_id::text,0));
@@ -234,12 +231,6 @@ begin
     insert into public.waitlist_credit_ledger(referral_event_id,beneficiary_id,beneficiary_role,kind,amount,note)
       values(new.id,new.referrer_id,'referrer','plan_credit_bonus',v_grant,case when v_grant<v_bonus then 'cap_reached' end);
   end if;
-
-  select coalesce(sum(amount),0) into v_used from public.waitlist_credit_ledger
-    where beneficiary_id=new.referrer_id and kind='early_access' and status<>'revoked';
-  v_grant:=greatest(0,least(v_boost,v_boost_cap-v_used));
-  insert into public.waitlist_credit_ledger(referral_event_id,beneficiary_id,beneficiary_role,kind,amount,status,applied_at,note)
-    values(new.id,new.referrer_id,'referrer','early_access',v_grant,'applied',now(),case when v_grant<v_boost then 'cap_reached' end);
 
   insert into public.waitlist_credit_ledger(referral_event_id,beneficiary_id,beneficiary_role,kind,amount)
     values(new.id,new.referred_id,'referred','plan_credit',v_friend);
@@ -462,8 +453,6 @@ language sql stable security definer set search_path='' as $$
        where l.beneficiary_id=p_waitlist_id and l.beneficiary_role='referrer' and l.kind in ('plan_credit','plan_credit_bonus') and l.status='pending'),0),
     'friend_pending_months',coalesce((select sum(l.amount) from public.waitlist_credit_ledger l
        where l.beneficiary_id=p_waitlist_id and l.beneficiary_role='referred' and l.kind='plan_credit' and l.status='pending'),0),
-    'early_access_boosts',coalesce((select sum(l.amount) from public.waitlist_credit_ledger l
-       where l.beneficiary_id=p_waitlist_id and l.kind='early_access' and l.status='applied'),0),
     'cap_months',public.waitlist_setting('referrer_months_cap'),
     'months_per_referral',public.waitlist_setting('referrer_months_per_referral'),
     'friend_months',public.waitlist_setting('friend_months'))

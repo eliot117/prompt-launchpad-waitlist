@@ -169,19 +169,19 @@ function escapeHtml(text: string) {
 
 /**
  * DRAFT email copy, not live until Eliot approves it, deploys this function and
- * adds the Resend secrets. Follows his wording rules: "credit toward your first
- * paid months when plans open", never "free month"; standing terms always present.
+ * adds the Resend secrets. Plain "free" wording matching the live referral card;
+ * standing terms always present.
  * tests/referral-rewards-copy.test.mjs keeps the terms in step with lib/.
  */
 export const EMAIL_TERMS =
-  "Credit is not cash, can't be transferred, can be revoked if a referral turns out to be fraudulent, and is honored at launch. No plan exists yet and nothing is charged.";
+  "Free months are not cash, can't be transferred, can be revoked if a referral turns out to be fraudulent or is later removed, and are honored at launch, when plans open. Nothing is charged today.";
 
 export function emailContent(config: DeliveryConfig, job: DeliveryJob) {
   if (config.site_url !== CANONICAL_ORIGIN) throw new Error("email_unavailable");
   const unsubscribe = `${config.site_url}/unsubscribe?token=${encodeURIComponent(job.unsubscribe_token)}`;
   const link = `${config.site_url}/confirm?token=${encodeURIComponent(job.token)}`;
   const lead = job.referred
-    ? "Confirm your email to finish joining Prompt Launchpad through a friend's invite. Once you confirm, this referral may earn credit toward your first paid months when plans open, within the program limits."
+    ? "Confirm your email to finish joining Prompt Launchpad through a friend's invite. Once you confirm, this referral can earn 1 month free for you and for your friend, honored when plans open."
     : "Confirm your email to get your personal Prompt Launchpad invite link. It appears once you open the confirmation link.";
   const body = `${lead}\n\nThis link works once and expires in 24 hours. If you didn't ask for this, ignore it or opt out below.\n\n${EMAIL_TERMS}`;
   const text = `${body}\n\nConfirm: ${link}\nOpt out: ${unsubscribe}`;

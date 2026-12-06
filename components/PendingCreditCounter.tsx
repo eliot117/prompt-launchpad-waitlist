@@ -26,9 +26,8 @@ export default function PendingCreditCounter({ summary }: { summary: ReferralSum
           {DRAFT_COPY.counterSubline(summary.cap_months)} {DRAFT_COPY.bonusLine()}
         </p>
         <p style={{ margin: "12px 0 0", fontSize: 13, fontWeight: 500, color: "#003a42" }}>
-          {DRAFT_COPY.referralsCounted(summary.referrals_counted)} · {DRAFT_COPY.boost(summary.early_access_boosts)}
+          {DRAFT_COPY.referralsCounted(summary.referrals_counted)}
         </p>
-        <p style={{ margin: "4px 0 0", fontSize: 12, fontWeight: 300, color: "#5b5f66" }}>{DRAFT_COPY.boostExplainer}</p>
         {summary.friend_pending_months > 0 ? (
           <p style={{ margin: "12px 0 0", fontSize: 12, fontWeight: 300, color: "#5b5f66" }}>
             {DRAFT_COPY.friendBonus(summary.friend_pending_months)}

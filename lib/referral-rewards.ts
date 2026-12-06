@@ -14,9 +14,6 @@ export const REFERRAL_PROGRAM = {
   referrerMonthsCap: 12,
   /** Months of credit the referred friend receives (mirrors the referrer's mechanism). */
   friendMonths: 1,
-  /** Early-access queue boosts per confirmed referral (immediate, non-monetary). */
-  earlyAccessBoostsPerReferral: 1,
-  earlyAccessBoostCap: 12,
   /** One-time bonus months when the referrer reaches `referrerBonusReferrals` live referrals (10 x 1 + 2 = the 12 cap). */
   referrerBonusMonths: 2,
   referrerBonusReferrals: 10,
@@ -35,7 +32,6 @@ export type ReferralSummary = {
   referrals_counted: number;
   pending_months: number;
   friend_pending_months: number;
-  early_access_boosts: number;
   cap_months: number;
   months_per_referral: number;
   friend_months: number;
@@ -45,7 +41,7 @@ export type ReferralSummary = {
 export function parseReferralSummary(value: unknown): ReferralSummary | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  const keys = ["referrals_counted", "pending_months", "friend_pending_months", "early_access_boosts", "cap_months", "months_per_referral", "friend_months"] as const;
+  const keys = ["referrals_counted", "pending_months", "friend_pending_months", "cap_months", "months_per_referral", "friend_months"] as const;
   const out: Partial<ReferralSummary> = {};
   for (const key of keys) {
     const n = record[key];

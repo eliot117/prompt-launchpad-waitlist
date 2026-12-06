@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile, readdir } from "node:fs/promises";
-import { DRAFT_COPY, CREDIT_PHRASE, STANDING_TERMS, TERMS_SENTENCE } from "../lib/referral-rewards-copy.ts";
+import { DRAFT_COPY, STANDING_TERMS, TERMS_SENTENCE } from "../lib/referral-rewards-copy.ts";
 import { REFERRAL_PROGRAM, parseReferralSummary, referralRewardsEnabled } from "../lib/referral-rewards.ts";
 import { EMAIL_TERMS } from "../supabase/functions/waitlist/handler.ts";
 
@@ -14,35 +14,35 @@ function strings(value, out = []) {
   return out;
 }
 
-test("draft copy follows Eliot's wording rules: credit toward first paid months, never 'free month'", () => {
+test("draft copy uses plain free-month wording that matches the live card, and offers no other perk", () => {
   const all = [...strings(DRAFT_COPY), ...strings(DRAFT_COPY.counterValue(0)), ...strings(DRAFT_COPY.counterValue(2))].join("\n");
-  assert.doesNotMatch(all, /free (month|months|trial|access|subscription)|months? free/i);
-  assert.equal(CREDIT_PHRASE, "credit toward your first paid months when plans open");
-  for (const sentence of [DRAFT_COPY.perReferral(), DRAFT_COPY.friendBonus()]) assert.ok(sentence.includes(CREDIT_PHRASE), sentence);
-  assert.ok(DRAFT_COPY.counterSubline().toLowerCase().includes("credit toward your first paid months when plans open"));
+  assert.match(DRAFT_COPY.perReferral(), /earns you 1 month free/);
+  assert.match(DRAFT_COPY.friendBonus(), /1 month free when you subscribe/);
+  assert.match(DRAFT_COPY.counterSubline(), /Up to 12 months free in total/);
+  assert.match(DRAFT_COPY.bonusLine(), /10 confirmed friends and a one-time 2 months bonus makes it 12 months free in total/);
+  assert.doesNotMatch(all, /queue|boost|early[- ]access|earlier access|first paid months|credit toward/i);
 });
 
 test("standing terms are exactly Eliot's four, in order, and the sentence covers each", () => {
-  assert.deepEqual([...STANDING_TERMS], ["Not cash", "Non-transferable", "Revocable for fraud", "Honored at launch"]);
+  assert.deepEqual([...STANDING_TERMS], ["Not cash", "Non-transferable", "Revocable for fraud or if a referral is later removed", "Honored at launch"]);
   assert.match(TERMS_SENTENCE, /not cash/i); assert.match(TERMS_SENTENCE, /can't be transferred/i);
-  assert.match(TERMS_SENTENCE, /revoked .*fraudulent/i); assert.match(TERMS_SENTENCE, /honored at launch/i);
+  assert.match(TERMS_SENTENCE, /revoked .*fraudulent or is later removed/i); assert.match(TERMS_SENTENCE, /honored at launch/i);
 });
 
 test("amounts shown in copy come from the single constants block", () => {
-  assert.match(DRAFT_COPY.counterSubline(), new RegExp(`Up to ${REFERRAL_PROGRAM.referrerMonthsCap} months`));
-  assert.match(DRAFT_COPY.perReferral(), new RegExp(`adds ${REFERRAL_PROGRAM.referrerMonthsPerReferral} month of`));
+  assert.match(DRAFT_COPY.counterSubline(), new RegExp(`Up to ${REFERRAL_PROGRAM.referrerMonthsCap} months free`));
+  assert.match(DRAFT_COPY.perReferral(), new RegExp(`earns you ${REFERRAL_PROGRAM.referrerMonthsPerReferral} month free`));
   assert.match(DRAFT_COPY.bonusLine(), new RegExp(`${REFERRAL_PROGRAM.referrerBonusReferrals} confirmed friends.*${REFERRAL_PROGRAM.referrerBonusMonths} months bonus`));
-  assert.ok(!/free month/i.test(DRAFT_COPY.bonusLine()));
   assert.equal(REFERRAL_PROGRAM.referrerMonthsPerReferral * REFERRAL_PROGRAM.referrerBonusReferrals + REFERRAL_PROGRAM.referrerBonusMonths, REFERRAL_PROGRAM.referrerMonthsCap, '10 x 1 + 2 = 12');
-  assert.equal(DRAFT_COPY.counterValue(1), "1 month pending"); assert.equal(DRAFT_COPY.counterValue(3), "3 months pending");
+  assert.equal(DRAFT_COPY.counterValue(1), "1 month free, pending"); assert.equal(DRAFT_COPY.counterValue(3), "3 months free, pending");
   assert.deepEqual([REFERRAL_PROGRAM.referrerMonthsPerReferral, REFERRAL_PROGRAM.referrerMonthsCap], [1, 12]);
 });
 
 test("email terms and website terms say the same thing", () => {
-  for (const phrase of ["not cash", "can't be transferred", "can be revoked", "fraudulent", "honored at launch", "nothing is charged"]) {
+  for (const phrase of ["not cash", "can't be transferred", "can be revoked", "fraudulent", "later removed", "honored at launch", "nothing is charged"]) {
     assert.ok(EMAIL_TERMS.toLowerCase().includes(phrase), `email: ${phrase}`);
   }
-  assert.ok(!/free month/i.test(EMAIL_TERMS));
+  assert.ok(!/queue|boost|early[- ]access|earlier access/i.test(EMAIL_TERMS));
 });
 
 test("the feature flag defaults to off and only the exact value turns it on", () => {
@@ -55,9 +55,9 @@ test("the feature flag defaults to off and only the exact value turns it on", ()
 });
 
 test("summary parser rejects anything malformed", () => {
-  const good = { referrals_counted: 1, pending_months: 1, friend_pending_months: 0, early_access_boosts: 1, cap_months: 12, months_per_referral: 1, friend_months: 1 };
+  const good = { referrals_counted: 1, pending_months: 1, friend_pending_months: 0, cap_months: 12, months_per_referral: 1, friend_months: 1 };
   assert.deepEqual(parseReferralSummary(good), good);
-  for (const bad of [null, [], "x", {}, { ...good, pending_months: "1" }, { ...good, pending_months: -1 }, { ...good, cap_months: 1.5 }, { ...good, early_access_boosts: 1e9 }]) {
+  for (const bad of [null, [], "x", {}, { ...good, pending_months: "1" }, { ...good, pending_months: -1 }, { ...good, cap_months: 1.5 }]) {
     assert.equal(parseReferralSummary(bad), null);
   }
 });

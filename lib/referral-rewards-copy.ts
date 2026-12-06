@@ -3,10 +3,12 @@
  *
  * Wording for the pending-credit counter, the standing terms and the confirm-gated
  * invite request, written to Eliot's rules and awaiting his sign-off:
- *   - say "credit toward your first paid months when plans open", never "free month"
- *     (no plan exists yet; do not overpromise);
+ *   - plain "free" wording that matches the live referral card: 1 month free per
+ *     confirmed friend, a one-time 2-month bonus at 10 so the total is 12 months free,
+ *     and 1 month free for the friend when they subscribe;
+ *   - the free months are the only reward: no other perk is offered or implied;
  *   - standing terms beside the counter: not cash, non-transferable, revocable for
- *     fraud, honored at launch.
+ *     fraud or if a referral is later removed, honored at launch.
  *
  * Nothing live renders this copy. It is imported only by flag-gated surfaces
  * (components/InviteLinkRequest.tsx, app/confirm/route.ts) and the unwired
@@ -20,28 +22,29 @@ import { REFERRAL_PROGRAM } from "./referral-rewards.ts";
 
 const months = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
 
-export const CREDIT_PHRASE = "credit toward your first paid months when plans open";
+export const FREE_MONTHS_PHRASE = "free when plans open";
 
 /** The four standing terms, in the order Eliot listed them. */
-export const STANDING_TERMS = ["Not cash", "Non-transferable", "Revocable for fraud", "Honored at launch"] as const;
+export const STANDING_TERMS = ["Not cash", "Non-transferable", "Revocable for fraud or if a referral is later removed", "Honored at launch"] as const;
 
 export const TERMS_SENTENCE =
-  "Credit is not cash, can't be transferred, and can be revoked if a referral turns out to be fraudulent. Confirmed credit is honored at launch, when plans open. Nothing is charged or applied today.";
+  "Free months are not cash, can't be transferred, and can be revoked if a referral turns out to be fraudulent or is later removed. They are honored at launch, when plans open. Nothing is charged or applied today.";
 
 export const DRAFT_COPY = {
-  counterTitle: "Your pending credit",
-  counterValue: (pending: number) => `${months(pending)} pending`,
+  counterTitle: "Your free months",
+  counterValue: (pending: number) => `${months(pending)} free, pending`,
   counterSubline: (cap: number = REFERRAL_PROGRAM.referrerMonthsCap) =>
-    `Credit toward your first paid months when plans open. Up to ${months(cap)} in total.`,
+    `Free months are honored when plans open. Up to ${months(cap)} free in total.`,
   perReferral: (per: number = REFERRAL_PROGRAM.referrerMonthsPerReferral) =>
-    `Each friend who confirms their email adds ${months(per)} of ${CREDIT_PHRASE}.`,
-  bonusLine: (bonus: number = REFERRAL_PROGRAM.referrerBonusMonths, at: number = REFERRAL_PROGRAM.referrerBonusReferrals) =>
-    `Reach ${at} confirmed friends and a one-time ${months(bonus)} bonus is added, within the same total.`,
+    `Each friend who confirms their email earns you ${months(per)} free.`,
+  bonusLine: (
+    bonus: number = REFERRAL_PROGRAM.referrerBonusMonths,
+    at: number = REFERRAL_PROGRAM.referrerBonusReferrals,
+    total: number = REFERRAL_PROGRAM.referrerMonthsCap,
+  ) => `Reach ${at} confirmed friends and a one-time ${months(bonus)} bonus makes it ${months(total)} free in total.`,
   referralsCounted: (n: number) => `${n} ${n === 1 ? "friend" : "friends"} confirmed`,
-  boost: (n: number) => `Early-access boost: ${n}`,
-  boostExplainer: "Each confirmed friend also moves you earlier in the invite queue, starting now.",
   friendBonus: (n: number = REFERRAL_PROGRAM.friendMonths) =>
-    `You joined through a friend's invite, so you also have ${months(n)} of ${CREDIT_PHRASE}.`,
+    `You joined through a friend's invite, so you get ${months(n)} free when you subscribe.`,
   termsTitle: "Terms",
   terms: STANDING_TERMS,
   termsSentence: TERMS_SENTENCE,
@@ -63,7 +66,7 @@ export const DRAFT_COPY = {
   // /confirm page.
   confirmTitle: "Email confirmed",
   confirmedLinkLabel: "Your personal invite link",
-  confirmedHelp: "Share it with friends. Each one who confirms their own email adds to your pending credit.",
+  confirmedHelp: "Share it with friends. Each one who confirms their own email earns you 1 month free.",
   usedTitle: "This confirmation link was already used",
   usedHelp: "For your privacy it won't show your invite link again. Request a new confirmation link from the homepage.",
 } as const;

@@ -16,7 +16,7 @@ async function loadRoute(relativePath) {
 const confirm = await loadRoute("../app/confirm/route.ts");
 const token = "a".repeat(64);
 const site = "https://prompt-launchpad-waitlist.vercel.app";
-const summary = { referrals_counted: 2, pending_months: 2, friend_pending_months: 1, early_access_boosts: 2, cap_months: 12, months_per_referral: 1, friend_months: 1 };
+const summary = { referrals_counted: 2, pending_months: 2, friend_pending_months: 1, cap_months: 12, months_per_referral: 1, friend_months: 1 };
 function formRequest(body = `token=${token}`, extraHeaders = {}) {
   return new Request(`${site}/confirm`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: site, ...extraHeaders }, body });
 }
@@ -56,11 +56,12 @@ test("POST /confirm reveals the personal link, pending credit and standing terms
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(html, /https:\/\/prompt-launchpad-waitlist\.vercel\.app\/\?ref=ABCD2345/);
-  assert.match(html, /2 months pending/);
-  assert.match(html, /credit toward your first paid months when plans open/i);
-  for (const term of ["Not cash", "Non-transferable", "Revocable for fraud", "Honored at launch"]) assert.ok(html.includes(term), term);
-  assert.match(html, /1 month of credit toward your first paid months when plans open/, "the friend's mirrored credit is shown");
-  assert.doesNotMatch(html, /free month/i);
+  assert.match(html, /2 months free, pending/);
+  assert.match(html, /Up to 12 months free in total/);
+  assert.match(html, /one-time 2 months bonus makes it 12 months free in total/);
+  for (const term of ["Not cash", "Non-transferable", "Revocable for fraud or if a referral is later removed", "Honored at launch"]) assert.ok(html.includes(term), term);
+  assert.match(html, /1 month free when you subscribe/, "the friend's mirrored free month is shown");
+  assert.doesNotMatch(html, /queue|boost|early[- ]access|earlier access|first paid months/i);
   assert.equal(network.mock.calls.length, 1);
 });
 

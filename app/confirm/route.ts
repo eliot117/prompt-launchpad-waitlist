@@ -44,7 +44,7 @@ export async function POST(request: Request): Promise<Response> {
       parts.push(`<h2>${escapeHtml(DRAFT_COPY.confirmedLinkLabel)}</h2><p><code>${escapeHtml(link)}</code></p><p>${escapeHtml(DRAFT_COPY.confirmedHelp)}</p>`);
     }
     if (summary) {
-      parts.push(`<h2>${escapeHtml(DRAFT_COPY.counterTitle)}</h2><p><strong>${escapeHtml(DRAFT_COPY.counterValue(summary.pending_months))}</strong></p><p>${escapeHtml(DRAFT_COPY.counterSubline(summary.cap_months))} ${escapeHtml(DRAFT_COPY.bonusLine())}</p><p>${escapeHtml(DRAFT_COPY.referralsCounted(summary.referrals_counted))}. ${escapeHtml(DRAFT_COPY.boost(summary.early_access_boosts))}</p>`);
+      parts.push(`<h2>${escapeHtml(DRAFT_COPY.counterTitle)}</h2><p><strong>${escapeHtml(DRAFT_COPY.counterValue(summary.pending_months))}</strong></p><p>${escapeHtml(DRAFT_COPY.counterSubline(summary.cap_months))} ${escapeHtml(DRAFT_COPY.bonusLine())}</p><p>${escapeHtml(DRAFT_COPY.referralsCounted(summary.referrals_counted))}</p>`);
       if (summary.friend_pending_months > 0) parts.push(`<p>${escapeHtml(DRAFT_COPY.friendBonus(summary.friend_pending_months))}</p>`);
     }
     parts.push(`<h2>${escapeHtml(DRAFT_COPY.termsTitle)}</h2><ul>${DRAFT_COPY.terms.map((term) => `<li>${escapeHtml(term)}</li>`).join("")}</ul><p>${escapeHtml(DRAFT_COPY.termsSentence)}</p>`);
