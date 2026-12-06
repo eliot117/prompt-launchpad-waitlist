@@ -62,8 +62,9 @@ test("summary parser rejects anything malformed", () => {
   }
 });
 
-test("TRIPWIRE: nothing live renders the draft copy, and the live 'rewards inactive' text is untouched", async () => {
-  // Step 5 (Eliot approves exact wording, then flips the live banner) must update this test deliberately.
+test("TRIPWIRE: nothing live renders the draft copy, and the homepage 'rewards inactive' banner stays removed", async () => {
+  // The homepage banner was removed at Eliot's request. The about / how-it-works / privacy pages still say
+  // "inactive" until Eliot gives exact replacement wording; update this test deliberately when that happens.
   const allowedImporters = new Set(["components/PendingCreditCounter.tsx"]);
   const importers = [];
   for (const dir of ["app", "components"]) {
@@ -85,7 +86,8 @@ test("TRIPWIRE: nothing live renders the draft copy, and the live 'rewards inact
     assert.deepEqual(importedBy, [], "PendingCreditCounter is a draft and must not be wired in yet");
   }
   const refer = await read("components/ReferAndEarn.tsx");
-  assert.ok(refer.includes("Referral rewards are currently inactive. Signups can record an invite source, but do not earn reward credits."));
+  // Eliot asked for the homepage "rewards currently inactive" banner to be removed (switches are live).
+  assert.ok(!refer.includes("Referral rewards are currently inactive"));
   const page = await read("app/page.tsx");
   // With the flag off no personal link is ever shown: only a confirmed code becomes one.
   assert.ok(page.includes("const referralLink = referralRewardsEnabled() ? buildReferralLink(PRODUCTION_ORIGIN, inviteCode) : null;"));
