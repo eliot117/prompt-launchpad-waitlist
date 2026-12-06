@@ -12,6 +12,8 @@ import ShareButton from "@/components/ShareButton";
 import { emailValidationError, joinWaitlist, messageForError, normaliseEmail, SIGNUP_ACCEPTED_MESSAGE, waitlistCount } from "@/lib/supabase";
 import { trackWaitlistAccepted } from "@/lib/analytics";
 import { PRODUCTION_ORIGIN } from "@/lib/referral";
+import { referralRewardsEnabled } from "@/lib/referral-rewards";
+import InviteLinkRequest from "@/components/InviteLinkRequest";
 
 const STORAGE_KEY = "pl_waitlist_signup";
 const REF_KEY = "pl_referral_ref";
@@ -201,7 +203,7 @@ export default function Home() {
           </div>
 
           <BeforeAfter />
-          <ReferAndEarn referralLink={referralLink} />
+          <ReferAndEarn referralLink={referralLink} inviteGate={referralRewardsEnabled() ? <InviteLinkRequest /> : undefined} />
         </div>
 
         <div

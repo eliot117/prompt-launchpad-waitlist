@@ -22,7 +22,7 @@ export function privatePage(title: string, content: string, status = 200): Respo
   });
 }
 
-export function confirmationForm(path: "/verify" | "/unsubscribe", token: string, label: string): string {
+export function confirmationForm(path: "/verify" | "/unsubscribe" | "/confirm", token: string, label: string): string {
   return `<form method="post" action="${path}"><input type="hidden" name="token" value="${escapeHtml(token)}"><button type="submit">${escapeHtml(label)}</button></form>`;
 }
 

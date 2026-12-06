@@ -42,3 +42,16 @@ Previous test signups are opted out and their jobs suppressed. Test-record appro
 
 ## Historical email mode
 The earlier flow queued private verification/confirmation jobs and used Vault RESEND_API_KEY, RESEND_FROM_EMAIL and SITE_URL. Provider acceptance was never inbox proof. It had request-driven five-minute retries with a three-attempt ceiling and no automatic worker. That sending path is no longer called by the public gateway. Restoring email verification would require a separate product decision, provider/sender setup and inbox tests.
+
+## Referral rewards (built, dormant, not live)
+Branch `feat/referral-rewards-restoration` rebuilds verified referral rewards on the referral path only. Nothing below is live: the migration is **not applied** to the Supabase project, the Edge Function is **not deployed**, and the website surfaces are off unless the build sets `NEXT_PUBLIC_REFERRAL_REWARDS=enabled`. The live "rewards inactive" copy and plain one-step signup are unchanged.
+
+**Flow.** Plain signup stays one step (no verification, no email). Verification exists only for (a) a friend who arrives through an invite link from a confirmed referrer and (b) anyone who asks for their personal invite link. Both get one email with a single-use, 24-hour confirmation link to `/confirm`. GET only shows a form (scanner-safe); POST consumes the token. The personal link and pending-credit counter appear only on that page, after the click. A referral counts only when the REFERRED person confirms.
+
+**Credit.** Every credit is a row in `waitlist_credit_ledger` (append-only; only `status` moves forward; fraud revocation via service-only `revoke_referral_credit`). Referrer: 1 month per referral, capped at 12, plus an immediate non-monetary early-access boost. Friend: a mirrored 1-month credit. Months are "credit toward your first paid months when plans open", status `pending` until launch; nothing bills or applies today. Amounts and caps live only in `waitlist_program_settings` (mirrored in `lib/referral-rewards.ts`; a test fails on drift).
+
+**Safeguards.** Hashed single-use expiring tokens; self-referral blocked including case, `+tag`, gmail dots and googlemail aliases (`canonical_email`), enforced at attribution, at credit time and by a database trigger; one credited referral per canonical email (unique index); the referrer must be confirmed and subscribed; the shared 3-per-hour-per-IP allowance (`waitlist_take_quota`) covers signup and invite requests; each token allows at most 3 sends with a 5-minute cooldown.
+
+**Resend.** Sending reuses the existing outbox and `waitlist_delivery_config()`. With `RESEND_API_KEY`, `RESEND_FROM_EMAIL` or `SITE_URL` missing in Vault the job is parked as pending, a notice is raised, nothing is sent and nothing errors. Public responses are identical whether or not mail was sent.
+
+**To go live (Eliot, in order).** 1) Review the draft copy in `lib/referral-rewards-copy.ts` and the email text in `supabase/functions/waitlist/handler.ts`. 2) Apply `20261206120000_referral_rewards_verified_credits.sql` to a Supabase branch first, then the live project. 3) Add the three Vault secrets, deploy the Edge Function, do a real-inbox test. 4) Replace the live "1 month free"/"rewards inactive" copy, wire `PendingCreditCounter`, update the tripwire test, and set the flag.

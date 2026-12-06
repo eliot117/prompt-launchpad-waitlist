@@ -7,9 +7,9 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      // /verify carries single-use signup tokens in the query string — there is
-      // nothing to index and a crawler hitting one would burn it.
-      disallow: "/verify",
+      // /verify and /confirm carry single-use tokens in the query string — there
+      // is nothing to index and a crawler hitting one would burn it.
+      disallow: ["/verify", "/confirm"],
     },
     sitemap: `${SITE_URL}/sitemap.xml`,
   };
