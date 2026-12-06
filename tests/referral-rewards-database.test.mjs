@@ -33,13 +33,14 @@ grant all on public.waitlist,public.signup_attempts to anon,authenticated;
 create policy "Allow public inserts" on public.waitlist for insert to public with check(true);
 create policy "Allow public inserts" on public.signup_attempts for insert to public with check(true);
 `;
-async function database({ seed = '', configured = true } = {}) {
+async function database({ seed = '', configured = true, enabled = true } = {}) {
   const db = new PGlite();
   await db.exec(fixture);
   await db.exec(reference);
   await db.exec(seed);
   await db.exec(`begin; ${migrations.join('\n')} commit;`);
   if (configured) await configure(db);
+  if (enabled) await db.exec("update public.waitlist_program_settings set int_value=1 where key='referral_rewards_enabled'");
   return db;
 }
 const configure = (db) => db.exec(`insert into vault.decrypted_secrets values
@@ -341,7 +342,7 @@ test('amounts and cap come from one settings table, so changing it changes behav
 test('the TypeScript constants used in static copy match the seeded database values', async () => {
   const db = await database();
   try {
-    const settings = Object.fromEntries((await db.query('select key,int_value from public.waitlist_program_settings')).rows.map((r) => [r.key, r.int_value]));
+    const settings = Object.fromEntries((await db.query("select key,int_value from public.waitlist_program_settings where key<>'referral_rewards_enabled'")).rows.map((r) => [r.key, r.int_value]));
     assert.deepEqual(settings, {
       referrer_months_per_referral: REFERRAL_PROGRAM.referrerMonthsPerReferral,
       referrer_months_cap: REFERRAL_PROGRAM.referrerMonthsCap,
@@ -392,22 +393,91 @@ test('all entry points share one 3-per-hour allowance per IP identity', async ()
   } finally { await db.close(); }
 });
 
-test('legacy data survives: counts preserved, canonical backfilled, legacy verify path now also writes the ledger', async () => {
+test('legacy data survives, and the old verify path is retired: no replay, no credit, not callable', async () => {
   const db = await database({ configured: false, seed: `
     insert into public.waitlist(email,referral_code,email_verified,verified_at) values('legacy@example.invalid','LEGACY01',true,now());
     update public.waitlist set referral_count=7 where email='legacy@example.invalid';
   ` });
   try {
     assert.equal((await row(db, 'legacy@example.invalid')).referral_count, 7);
-    await configure(db);
-    // The old hardened path (kept, unreachable from the gateway) credits through the same event table.
-    const parent = await rpc(db, 'request_waitlist_signup', ['legacy-parent@example.invalid', null, freshIp()]);
-    const child = await rpc(db, 'request_waitlist_signup', ['legacy-child@example.invalid', (await row(db, 'legacy-parent@example.invalid')).referral_code, freshIp()]);
-    assert.equal((await rpc(db, 'verify_waitlist_token', [child.job.token])).status, 'verified');
-    assert.equal(await count(db, 'waitlist_referral_events'), 1);
-    assert.equal(await count(db, 'waitlist_credit_ledger'), 3, 'one ledger writer regardless of the path that inserted the event');
-    assert.equal((await db.query('select referred_email_canonical from public.waitlist_referral_events')).rows[0].referred_email_canonical, 'legacy-child@example.invalid');
-    assert.ok(parent.job);
+    assert.deepEqual(await rpc(db, 'verify_waitlist_token', ['a'.repeat(64)]), { status: 'invalid' });
+    for (const signature of ['verify_waitlist_token(text)', 'request_waitlist_signup(text,text,text)']) {
+      assert.equal((await db.query("select has_function_privilege('service_role',$1,'execute') as ok", [`public.${signature}`])).rows[0].ok, false, signature);
+    }
+    // Whatever inserts a referral event, the one award trigger writes the ledger.
+    await db.exec(`insert into public.waitlist(email,referral_code,email_verified) values('p@example.invalid','PARENT01',true),('c@example.invalid','CHILD001',true);
+      insert into public.waitlist_referral_events(referred_id,referrer_id)
+        select c.id,p.id from public.waitlist c,public.waitlist p where c.email='c@example.invalid' and p.email='p@example.invalid';`);
+    assert.equal(await count(db, 'waitlist_credit_ledger'), 3);
+    assert.equal((await db.query('select referred_email_canonical from public.waitlist_referral_events')).rows[0].referred_email_canonical, 'c@example.invalid');
+  } finally { await db.close(); }
+});
+
+test('server-side switch: seeded OFF, and while off nothing is mailed, confirmed or credited', async () => {
+  const db = await database({ enabled: false });
+  try {
+    assert.equal((await db.query("select int_value from public.waitlist_program_settings where key='referral_rewards_enabled'")).rows[0].int_value, 0);
+    // Invite request: same acknowledgement, no row, no job.
+    assert.deepEqual(await invite(db, 'nobody@example.invalid'), { status: 'accepted' });
+    assert.equal(await count(db, 'waitlist', "email='nobody@example.invalid'"), 0);
+    // A confirmed referrer exists from before (as under the August flow); a referral signup gets no job.
+    await db.exec(`insert into public.waitlist(email,referral_code,email_verified,verified_at) values('r@example.invalid','REFER001',true,now());`);
+    const res = await capture(db, 'friend@example.invalid', 'REFER001');
+    assert.deepEqual(res, { status: 'accepted' });
+    assert.equal(await count(db, 'waitlist_delivery_jobs'), 0);
+    assert.equal((await row(db, 'friend@example.invalid')).referred_by, 'REFER001', 'attribution is still recorded');
+    // A token cannot be confirmed while off, even a real one.
+    await db.exec(`update public.waitlist set verification_token_hash=encode(sha256(convert_to(repeat('a',64),'UTF8')),'hex'),
+      verification_expires_at=now()+interval '1 hour' where email='friend@example.invalid'`);
+    assert.deepEqual(await confirm(db, 'a'.repeat(64)), { status: 'invalid' });
+    assert.equal((await row(db, 'friend@example.invalid')).email_verified, false);
+    // A referral event inserted by any path earns nothing while off.
+    await db.exec(`insert into public.waitlist_referral_events(referred_id,referrer_id)
+      select f.id,r.id from public.waitlist f,public.waitlist r where f.email='friend@example.invalid' and r.email='r@example.invalid'`);
+    assert.equal(await count(db, 'waitlist_credit_ledger'), 0);
+  } finally { await db.close(); }
+});
+
+test('a missing program setting fails loudly instead of granting nothing', async () => {
+  const db = await database();
+  try {
+    await db.exec(`insert into public.waitlist(email,referral_code,email_verified) values('p@example.invalid','PARENT01',true),('c@example.invalid','CHILD001',true);
+      delete from public.waitlist_program_settings where key='friend_months';`);
+    await assert.rejects(db.exec(`insert into public.waitlist_referral_events(referred_id,referrer_id)
+      select c.id,p.id from public.waitlist c,public.waitlist p where c.email='c@example.invalid' and p.email='p@example.invalid'`), /missing_program_setting/);
+    assert.equal(await count(db, 'waitlist_referral_events'), 0);
+  } finally { await db.close(); }
+});
+
+test('the plaintext token is cleared once the job is sent', async () => {
+  const db = await database();
+  try {
+    const sent = await invite(db, 'tok@example.invalid');
+    assert.ok(sent.job.token);
+    await rpc(db, 'record_waitlist_delivery', [sent.job.id, true, 'prov_1']);
+    assert.equal((await db.query('select token,status from public.waitlist_delivery_jobs where id=$1', [sent.job.id])).rows[0].token, null);
+    assert.equal((await confirm(db, sent.job.token)).status, 'verified', 'the hashed token on the waitlist row still works');
+  } finally { await db.close(); }
+});
+
+test('erasure removes the person, their jobs, events and ledger rows through one audited path', async () => {
+  const db = await database();
+  try {
+    const referrer = await verifiedReferrer(db);
+    const email = referrer.email;
+    await confirmedFriend(db, referrer, 'erase-me@example.invalid');
+    assert.equal(await count(db, 'waitlist_credit_ledger'), 3);
+    await assert.rejects(db.query("delete from public.waitlist_credit_ledger"), /ledger_append_only/);
+    const out = await rpc(db, 'erase_waitlist_subject', ['Erase-Me@example.invalid']);
+    assert.equal(out.status, 'erased');
+    assert.equal(await count(db, 'waitlist', "email='erase-me@example.invalid'"), 0);
+    assert.equal(await count(db, 'waitlist_credit_ledger'), 0);
+    assert.equal(await count(db, 'waitlist_referral_events'), 0);
+    assert.equal((await row(db, email)).referral_count, 0);
+    assert.equal(await count(db, 'waitlist_erasure_log'), 1);
+    assert.equal((await db.query('select email_sha256 from public.waitlist_erasure_log')).rows[0].email_sha256.length, 64);
+    assert.deepEqual(await rpc(db, 'erase_waitlist_subject', ['nobody@example.invalid']), { status: 'not_found' });
+    assert.notEqual((await db.query("select current_setting('waitlist.erasure',true) as v")).rows[0].v, 'on', 'the erasure bypass is transaction-local and closed again');
   } finally { await db.close(); }
 });
 
@@ -430,12 +500,13 @@ test('visitor roles cannot read, write or call anything new; only the service ro
   try {
     const functions = ['request_invite_verification(text,text)', 'confirm_referral_token(text)', 'revoke_referral_credit(uuid,text)',
       'referral_summary(uuid)', 'issue_referral_confirmation_job(uuid)', 'request_waitlist_capture(text,text,text)', 'waitlist_take_quota(text)',
-      'waitlist_delivery_ready()', 'waitlist_setting(text)', 'canonical_email(text)', 'award_referral_rewards()'];
+      'waitlist_delivery_ready()', 'waitlist_setting(text)', 'canonical_email(text)', 'award_referral_rewards()',
+      'waitlist_rewards_enabled()', 'waitlist_required_setting(text)', 'erase_waitlist_subject(text)', 'record_waitlist_delivery(uuid,boolean,text)'];
     for (const role of ['anon', 'authenticated']) {
       for (const signature of functions) {
         assert.equal((await db.query("select has_function_privilege($1,$2,'execute') as ok", [role, `public.${signature}`])).rows[0].ok, false, `${role}: ${signature}`);
       }
-      for (const table of ['waitlist_credit_ledger', 'waitlist_program_settings', 'waitlist_referral_events']) {
+      for (const table of ['waitlist_credit_ledger', 'waitlist_program_settings', 'waitlist_referral_events', 'waitlist_erasure_log']) {
         for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
           assert.equal((await db.query('select has_table_privilege($1,$2,$3) as ok', [role, `public.${table}`, privilege])).rows[0].ok, false, `${role}: ${table} ${privilege}`);
         }

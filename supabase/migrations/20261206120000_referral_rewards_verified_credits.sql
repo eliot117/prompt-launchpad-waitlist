@@ -41,7 +41,8 @@ insert into public.waitlist_program_settings(key,int_value) values
   ('referrer_months_cap',12),
   ('friend_months',1),
   ('early_access_boosts_per_referral',1),
-  ('early_access_boost_cap',12);
+  ('early_access_boost_cap',12),
+  ('referral_rewards_enabled',0);
 comment on table public.waitlist_program_settings is
   'Referral program amounts. Change values here only; ledger rows snapshot what was granted, so edits never rewrite history. lib/referral-rewards.ts mirrors these for static copy and a test fails if they drift.';
 
@@ -49,6 +50,26 @@ create function public.waitlist_setting(p_key text) returns integer
 language sql stable security definer set search_path='' as $$
   select int_value from public.waitlist_program_settings where key=p_key
 $$;
+
+-- Server-side master switch (default OFF). NEXT_PUBLIC_REFERRAL_REWARDS only hides
+-- the website UI; this is what actually stops the database and Edge Function from
+-- issuing confirmation mail, confirming referral tokens or granting credit. Turn on
+-- with: update public.waitlist_program_settings set int_value=1, updated_at=now()
+--        where key='referral_rewards_enabled';
+create function public.waitlist_rewards_enabled() returns boolean
+language sql stable security definer set search_path='' as $$
+  select coalesce((select int_value from public.waitlist_program_settings where key='referral_rewards_enabled'),0)=1
+$$;
+
+-- Program amounts must exist: a missing row must fail loudly, never grant 0 silently.
+create function public.waitlist_required_setting(p_key text) returns integer
+language plpgsql stable security definer set search_path='' as $$
+declare v integer;
+begin
+  select int_value into v from public.waitlist_program_settings where key=p_key;
+  if v is null then raise exception 'missing_program_setting:%',p_key using errcode='23514'; end if;
+  return v;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 2. Token state and delivery kinds.
@@ -174,13 +195,16 @@ create trigger waitlist_credit_ledger_guard_trg before update or delete on publi
 create function public.award_referral_rewards() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare
-  v_per integer:=public.waitlist_setting('referrer_months_per_referral');
-  v_cap integer:=public.waitlist_setting('referrer_months_cap');
-  v_friend integer:=public.waitlist_setting('friend_months');
-  v_boost integer:=public.waitlist_setting('early_access_boosts_per_referral');
-  v_boost_cap integer:=public.waitlist_setting('early_access_boost_cap');
+  v_per integer; v_cap integer; v_friend integer; v_boost integer; v_boost_cap integer;
   v_used integer; v_grant integer;
 begin
+  -- Rewards paused (the default): the referral is still recorded, nothing is granted.
+  if not public.waitlist_rewards_enabled() then return new; end if;
+  v_per:=public.waitlist_required_setting('referrer_months_per_referral');
+  v_cap:=public.waitlist_required_setting('referrer_months_cap');
+  v_friend:=public.waitlist_required_setting('friend_months');
+  v_boost:=public.waitlist_required_setting('early_access_boosts_per_referral');
+  v_boost_cap:=public.waitlist_required_setting('early_access_boost_cap');
   perform pg_advisory_xact_lock(hashtextextended('waitlist:credit:'||new.referrer_id::text,0));
 
   select coalesce(sum(amount),0) into v_used from public.waitlist_credit_ledger
@@ -243,7 +267,9 @@ begin
   if not found or v_row.unsubscribed_at is not null then return null; end if;
   select * into v_job from public.waitlist_delivery_jobs where waitlist_id=v_row.id and kind='referral_confirmation'
     order by created_at desc,id desc limit 1 for update;
-  if v_job.id is null or v_job.token is null or v_job.status='suppressed'
+  -- A cleared plaintext token (after send) is not a reason to mint a new one: only
+  -- absence, suppression, expiry or use is, so cooldown and the attempt ceiling hold.
+  if v_job.id is null or v_job.status='suppressed'
      or v_row.verification_token_hash is null or v_row.verification_expires_at is null
      or v_row.verification_expires_at<=now() or v_row.verification_token_used_at is not null then
     v_token:=replace(gen_random_uuid()::text||gen_random_uuid()::text,'-','');
@@ -320,7 +346,7 @@ begin
     end if;
     -- Only a request that itself carries a referral, for a row already attributed
     -- to one, re-offers confirmation. A plain resubmission behaves exactly as before.
-    if v_has_ref and v_row.referred_by is not null and not v_row.email_verified and v_row.unsubscribed_at is null
+    if public.waitlist_rewards_enabled() and v_has_ref and v_row.referred_by is not null and not v_row.email_verified and v_row.unsubscribed_at is null
        and exists(select 1 from public.waitlist r where r.referral_code=v_row.referred_by and r.email_verified
                   and r.unsubscribed_at is null and public.canonical_email(r.email)<>public.canonical_email(v_email)) then
       v_job:=public.issue_referral_confirmation_job(v_row.id);
@@ -350,7 +376,7 @@ begin
   -- Referral path: only when the referrer has confirmed their own inbox. An
   -- unconfirmed referrer's code is still recorded as attribution (unchanged) but
   -- cannot generate mail or credit.
-  if v_row.referred_by is not null and exists(select 1 from public.waitlist r
+  if public.waitlist_rewards_enabled() and v_row.referred_by is not null and exists(select 1 from public.waitlist r
       where r.referral_code=v_row.referred_by and r.email_verified and r.unsubscribed_at is null) then
     v_job:=public.issue_referral_confirmation_job(v_row.id);
     if v_job is not null then return jsonb_build_object('status','accepted','job',v_job); end if;
@@ -377,6 +403,8 @@ begin
   end if;
   v_retry_after:=public.waitlist_take_quota(p_ip_hash);
   if v_retry_after is not null then return jsonb_build_object('status','rate_limited','retry_after',v_retry_after); end if;
+  -- Rewards paused: the same acknowledgement as always, and nothing is written or mailed.
+  if not public.waitlist_rewards_enabled() then return jsonb_build_object('status','accepted'); end if;
 
   perform pg_advisory_xact_lock(hashtextextended('waitlist:email:'||v_email,0));
   select * into v_row from public.waitlist where email=v_email for update;
@@ -425,6 +453,7 @@ declare
   v_row public.waitlist%rowtype; v_referrer uuid; v_event uuid; v_new boolean; v_status text;
 begin
   if p_token is null or p_token !~ '^[a-f0-9]{64}$' then return jsonb_build_object('status','invalid'); end if;
+  if not public.waitlist_rewards_enabled() then return jsonb_build_object('status','invalid'); end if;
   select * into v_row from public.waitlist where verification_token_hash=encode(sha256(convert_to(p_token,'UTF8')),'hex') for update;
   if not found or v_row.unsubscribed_at is not null then return jsonb_build_object('status','invalid'); end if;
   -- Single use: a replay learns nothing, not even the referral code.
@@ -480,12 +509,97 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- 10b. Retire the August-style verify path. It ignored single-use, did not require
+--      a confirmed referrer or alias folding, and fed the award trigger. Replaced
+--      by confirm_referral_token; the old entry points are stubbed and unreachable.
+-- ---------------------------------------------------------------------------
+create or replace function public.verify_waitlist_token(p_token text) returns jsonb
+language sql stable security definer set search_path='' as $$
+  select jsonb_build_object('status','invalid')
+$$;
+revoke all on function public.verify_waitlist_token(text) from public, anon, authenticated, service_role;
+revoke all on function public.request_waitlist_signup(text,text,text) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 10c. Raw tokens do not outlive the send: once a job is sent, or has spent its
+--      last attempt, the plaintext is cleared (only the hash on waitlist remains).
+-- ---------------------------------------------------------------------------
+create or replace function public.record_waitlist_delivery(p_job_id uuid,p_succeeded boolean,p_provider_id text) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+  update public.waitlist_delivery_jobs set status=case when p_succeeded then 'sent' else 'failed' end,
+    provider_id=case when p_succeeded then left(p_provider_id,200) else null end,
+    provider_accepted_at=case when p_succeeded then now() else null end,
+    token=case when p_succeeded or attempts>=3 then null else token end
+    where id=p_job_id and status in ('sending','failed');
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 10d. Erasure. The ledger is append-only, so a data-subject erasure request needs
+--      one audited path rather than hand-disabling triggers. This removes the
+--      person's own row, jobs, referral events (as referrer or referred) and the
+--      ledger rows hanging off them. Consequence, by design: credit a referrer
+--      earned from an erased friend is removed with that friend's record.
+-- ---------------------------------------------------------------------------
+create table public.waitlist_erasure_log(
+  id uuid primary key default gen_random_uuid(),
+  erased_at timestamptz not null default now(),
+  email_sha256 text not null,
+  ledger_rows integer not null,
+  event_rows integer not null
+);
+alter table public.waitlist_erasure_log enable row level security;
+revoke all on table public.waitlist_erasure_log from public, anon, authenticated;
+
+create or replace function public.waitlist_credit_ledger_guard() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  if tg_op='DELETE' then
+    if coalesce(current_setting('waitlist.erasure',true),'')='on' then return old; end if;
+    raise exception 'ledger_append_only' using errcode='23514';
+  end if;
+  if (old.id,old.referral_event_id,old.beneficiary_id,old.beneficiary_role,old.kind,old.amount,old.note,old.created_at)
+     is distinct from (new.id,new.referral_event_id,new.beneficiary_id,new.beneficiary_role,new.kind,new.amount,new.note,new.created_at) then
+    raise exception 'ledger_append_only' using errcode='23514';
+  end if;
+  if old.status='revoked' and new.status<>'revoked' then raise exception 'ledger_revoked_is_final' using errcode='23514'; end if;
+  if old.status='applied' and new.status='pending' then raise exception 'ledger_status_cannot_regress' using errcode='23514'; end if;
+  return new;
+end $$;
+
+create function public.erase_waitlist_subject(p_email text) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare
+  v_email text:=lower(btrim(p_email)); v_id uuid; v_events uuid[]; v_ledger integer; v_ev integer;
+begin
+  select id into v_id from public.waitlist where email=v_email for update;
+  if v_id is null then return jsonb_build_object('status','not_found'); end if;
+  perform set_config('waitlist.erasure','on',true);
+  select coalesce(array_agg(id),'{}') into v_events from public.waitlist_referral_events
+    where referred_id=v_id or referrer_id=v_id;
+  delete from public.waitlist_credit_ledger where referral_event_id=any(v_events) or beneficiary_id=v_id;
+  get diagnostics v_ledger=row_count;
+  -- Referrers of erased friends lose that referral from their count; people this person
+  -- referred keep their own rows but lose the link back.
+  update public.waitlist w set referral_count=greatest(0,referral_count-1)
+    where w.id in (select referrer_id from public.waitlist_referral_events where referred_id=v_id);
+  delete from public.waitlist_referral_events where id=any(v_events);
+  get diagnostics v_ev=row_count;
+  delete from public.waitlist_delivery_jobs where waitlist_id=v_id;
+  delete from public.waitlist where id=v_id;
+  perform set_config('waitlist.erasure','off',true);
+  insert into public.waitlist_erasure_log(email_sha256,ledger_rows,event_rows)
+    values(encode(sha256(convert_to(v_email,'UTF8')),'hex'),v_ledger,v_ev);
+  return jsonb_build_object('status','erased','ledger_rows',v_ledger,'event_rows',v_ev);
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- 11. Privacy: no visitor access to any new table or function.
 -- ---------------------------------------------------------------------------
 do $$
 declare v text; p record; f record;
 begin
-  foreach v in array array['waitlist_program_settings','waitlist_credit_ledger'] loop
+  foreach v in array array['waitlist_program_settings','waitlist_credit_ledger','waitlist_erasure_log'] loop
     execute format('alter table public.%I enable row level security',v);
     execute format('revoke all on table public.%I from public, anon, authenticated',v);
     for p in select policyname from pg_policies where schemaname='public' and tablename=v loop
@@ -496,7 +610,8 @@ begin
     where n.nspname='public' and p2.proname in ('waitlist_setting','canonical_email','waitlist_valid_email',
       'waitlist_referral_events_guard','waitlist_credit_ledger_guard','award_referral_rewards','waitlist_take_quota',
       'waitlist_delivery_ready','issue_referral_confirmation_job','request_waitlist_capture','request_invite_verification',
-      'referral_summary','confirm_referral_token','revoke_referral_credit')
+      'referral_summary','confirm_referral_token','revoke_referral_credit','waitlist_rewards_enabled',
+      'waitlist_required_setting','erase_waitlist_subject','record_waitlist_delivery')
   loop
     execute format('revoke all on function %s from public, anon, authenticated',f.signature);
     execute format('grant execute on function %s to service_role',f.signature);
