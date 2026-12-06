@@ -14,10 +14,10 @@ export default function Page() {
         {"Prompt Launchpad collects your email address to manage its waitlist and send waitlist and launch updates. Joining this list does not create a paid account."}
       </p>
       <p style={{ margin: "0 0 18px" }}>
-        {"We store your email, signup time, referral attribution and email preference in Supabase. We also process request information to prevent abuse. The website runs on Vercel."}
+        {"We store your email, signup time, email confirmation status, personal invite code, referral attribution, email delivery records and email preference in Supabase. We also process request information to prevent abuse. The website runs on Vercel."}
       </p>
       <p style={{ margin: "0 0 18px" }}>
-        {"Signup requests are accepted directly. Email ownership is not verified, and no automated confirmation or verification email is currently sent. Referral attribution may be recorded, but referral reward credits are currently inactive."}
+        {"Every signup is sent a confirmation email. Your email counts as confirmed once you click its one-time link, which expires after 24 hours, and we then send a welcome email with your personal invite link. These emails are sent through Gmail (Google), or through Resend if Gmail sending is not set up, and each includes an opt-out link. Referral attribution is recorded, and a referral counts only when the friend confirms their own email. Referral rewards are free months that are not cash and are honored at launch."}
       </p>
       <p style={{ margin: "0 0 18px" }}>
         {"To opt out of waitlist and launch updates, email "}

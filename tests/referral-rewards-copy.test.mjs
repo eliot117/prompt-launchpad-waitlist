@@ -63,8 +63,8 @@ test("summary parser rejects anything malformed", () => {
 });
 
 test("TRIPWIRE: nothing live renders the draft copy, and the homepage 'rewards inactive' banner stays removed", async () => {
-  // The homepage banner was removed at Eliot's request. The about / how-it-works / privacy pages still say
-  // "inactive" until Eliot gives exact replacement wording; update this test deliberately when that happens.
+  // The homepage banner was removed at Eliot's request, and the about / how-it-works / privacy pages were
+  // corrected to describe the live confirmation email and the approved free-month terms.
   const allowedImporters = new Set(["components/PendingCreditCounter.tsx"]);
   const importers = [];
   for (const dir of ["app", "components"]) {
@@ -92,7 +92,9 @@ test("TRIPWIRE: nothing live renders the draft copy, and the homepage 'rewards i
   // With the flag off no personal link is ever shown: only a confirmed code becomes one.
   assert.ok(page.includes("const referralLink = referralRewardsEnabled() ? buildReferralLink(PRODUCTION_ORIGIN, inviteCode) : null;"));
   for (const pagePath of ["app/about/page.tsx", "app/how-it-works/page.tsx", "app/privacy/page.tsx"]) {
-    assert.match(await read(pagePath), /inactive/, `${pagePath} still says rewards are inactive`);
+    const text = await read(pagePath);
+    assert.doesNotMatch(text, /currently inactive|credits are inactive|no automated confirmation|without verifying inbox ownership/, `${pagePath} still carries the old inactive / no-email copy`);
+    assert.match(text, /honored at launch/, `${pagePath} should state that free months are honored at launch`);
   }
 });
 

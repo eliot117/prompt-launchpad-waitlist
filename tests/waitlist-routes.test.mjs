@@ -135,8 +135,9 @@ test("privacy page explains processing and preference without analytics", async 
   assert.match(source, /Opting out suppresses/);
   assert.match(source, /mailto:eliot\.rbn18@gmail\.com/);
   assert.match(source, /handled manually/);
-  assert.match(source, /Email ownership is not verified/);
-  assert.match(source, /no automated confirmation or verification email is currently sent/);
+  // Referral confirmation emails are live: the page must describe them, not say none are sent.
+  assert.match(source, /Every signup is sent a confirmation email/);
+  assert.doesNotMatch(source, /Email ownership is not verified|no automated confirmation or verification email/);
   assert.match(source, /30 days/);
   assert.match(source, /Google Analytics/);
   assert.doesNotMatch(source, /<script/);
