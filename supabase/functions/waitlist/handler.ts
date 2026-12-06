@@ -5,7 +5,18 @@ export type DeliveryJob = {
   id: string; to: string; kind: "referral_confirmation" | "welcome";
   token: string | null; referral_code: string | null; unsubscribe_token: string; referred: boolean;
 };
-export type DeliveryConfig = { api_key: string | null; from_email: string | null; site_url: string | null };
+/** provider "smtp" (Gmail, from Vault SMTP_* secrets) wins when present; otherwise Resend as before. */
+export type DeliveryConfig = {
+  provider?: "smtp" | "resend";
+  api_key: string | null; from_email: string | null; site_url: string | null;
+  smtp_user?: string | null; smtp_password?: string | null; smtp_from_name?: string | null;
+};
+export function deliveryConfigured(config: DeliveryConfig | null | undefined): boolean {
+  if (!config || config.site_url !== CANONICAL_ORIGIN) return false;
+  return config.provider === "smtp"
+    ? !!config.smtp_user && !!config.smtp_password
+    : !!config.api_key && !!config.from_email;
+}
 export type Dependencies = {
   rpc: (name: string, args?: Record<string, unknown>) => Promise<any>;
   validateKey: (key: string) => Promise<boolean>;
@@ -80,16 +91,19 @@ export function createHandler(deps: Dependencies) {
     if (!validJob(job)) return;
     try {
       const config: DeliveryConfig | null = await deps.rpc("waitlist_delivery_config").catch(() => null);
-      const configured = !!config?.api_key && !!config?.from_email && config?.site_url === CANONICAL_ORIGIN;
+      const configured = deliveryConfigured(config);
       if (!configured || !deps.sendEmail) {
-        log("waitlist email skipped: Resend is not configured in Supabase Vault");
+        log("waitlist email skipped: email provider not configured in Supabase Vault");
         await deps.rpc("record_waitlist_delivery", { p_job_id: job.id, p_succeeded: false, p_provider_id: null }).catch(() => {});
         return;
       }
       try {
         const providerId = await deps.sendEmail(config!, job);
         await deps.rpc("record_waitlist_delivery", { p_job_id: job.id, p_succeeded: true, p_provider_id: providerId });
-      } catch {
+      } catch (error) {
+        // Only our own code-style SMTP errors are logged (stage and reply code, never a secret).
+        const reason = error instanceof Error ? error.message : "";
+        if (/^smtp_[a-z_]+(_\d{3})?$/.test(reason)) log(`waitlist email failed: ${reason}`);
         await deps.rpc("record_waitlist_delivery", { p_job_id: job.id, p_succeeded: false, p_provider_id: null }).catch(() => {});
       }
     } catch { /* delivery problems must never change the acknowledgement */ }

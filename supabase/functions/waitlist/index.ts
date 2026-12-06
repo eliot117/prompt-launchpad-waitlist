@@ -1,4 +1,5 @@
 import { createHandler, emailContent } from "./handler.ts";
+import { sendSmtp } from "./smtp.ts";
 
 const baseUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -33,6 +34,14 @@ const handler = createHandler({
   },
   async sendEmail(config, job) {
     const message = emailContent(config, job);
+    if (config.provider === "smtp") {
+      return await sendSmtp({
+        host: "smtp.gmail.com", port: 465, user: config.smtp_user!, password: config.smtp_password!,
+        fromName: config.smtp_from_name || "Prompt Launchpad", to: job.to, ...message,
+        // Implicit TLS on 465: Supabase Edge blocks outbound 25 and 587.
+        connect: (hostname, port) => Deno.connectTls({ hostname, port }),
+      });
+    }
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST", headers: { Authorization: `Bearer ${config.api_key}`, "Content-Type": "application/json", "Idempotency-Key": `waitlist-${job.id}` },
       body: JSON.stringify({ from: config.from_email, to: [job.to], ...message }), signal: AbortSignal.timeout(10000),
