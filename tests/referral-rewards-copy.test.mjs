@@ -64,7 +64,7 @@ test("summary parser rejects anything malformed", () => {
 
 test("TRIPWIRE: nothing live renders the draft copy, and the live 'rewards inactive' text is untouched", async () => {
   // Step 5 (Eliot approves exact wording, then flips the live banner) must update this test deliberately.
-  const allowedImporters = new Set(["components/InviteLinkRequest.tsx", "components/PendingCreditCounter.tsx", "app/confirm/route.ts"]);
+  const allowedImporters = new Set(["components/PendingCreditCounter.tsx"]);
   const importers = [];
   for (const dir of ["app", "components"]) {
     const entries = await readdir(new URL(`../${dir}/`, import.meta.url), { recursive: true });
@@ -87,19 +87,19 @@ test("TRIPWIRE: nothing live renders the draft copy, and the live 'rewards inact
   const refer = await read("components/ReferAndEarn.tsx");
   assert.ok(refer.includes("Referral rewards are currently inactive. Signups can record an invite source, but do not earn reward credits."));
   const page = await read("app/page.tsx");
-  assert.ok(page.includes("referralRewardsEnabled() ? <InviteLinkRequest /> : undefined"), "invite gate stays behind the flag");
-  assert.ok(page.includes("const referralLink = null;"), "no personal link is ever shown on the homepage");
+  // With the flag off no personal link is ever shown: only a confirmed code becomes one.
+  assert.ok(page.includes("const referralLink = referralRewardsEnabled() ? buildReferralLink(PRODUCTION_ORIGIN, inviteCode) : null;"));
   for (const pagePath of ["app/about/page.tsx", "app/how-it-works/page.tsx", "app/privacy/page.tsx"]) {
     assert.match(await read(pagePath), /inactive/, `${pagePath} still says rewards are inactive`);
   }
 });
 
-test("the homepage's plain signup path is unchanged: no invite or referral-reward call in the footer form handler", async () => {
+test("the homepage signup handler still makes one join call; only the thank-you line depends on the flag", async () => {
   const page = await read("app/page.tsx");
   const start = page.indexOf("const onSubmit = useCallback");
   const end = page.indexOf("const validationMessage");
   const handler = page.slice(start, end);
   assert.ok(handler.includes("await joinWaitlist(canonicalEmail, ref, PRODUCTION_ORIGIN, website);"));
-  assert.ok(handler.includes("setStatusMessage(SIGNUP_ACCEPTED_MESSAGE);"));
-  assert.doesNotMatch(handler, /requestInviteLink|referralRewardsEnabled|DRAFT_COPY/);
+  assert.ok(handler.includes("setStatusMessage(referralRewardsEnabled() ? SIGNUP_CONFIRM_MESSAGE : SIGNUP_ACCEPTED_MESSAGE);"));
+  assert.doesNotMatch(handler, /requestInviteLink|confirmReferralToken|DRAFT_COPY/);
 });

@@ -32,6 +32,8 @@ export type JoinResult = {
 };
 
 export const SIGNUP_ACCEPTED_MESSAGE = "Thanks! Your signup request has been received.";
+/** Shown instead when referral rewards are on: every signup confirms by email. */
+export const SIGNUP_CONFIRM_MESSAGE = "Thanks! Check your inbox and confirm your email to get your personal invite link.";
 
 export function normaliseEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -140,27 +142,13 @@ export async function joinWaitlist(
   return { status: "accepted" };
 }
 
-export type InviteRequestResult = { status: "accepted" };
 export type ConfirmResult = {
   status: "verified" | "already_verified" | "already_used" | "expired" | "invalid";
   referralCode: string | null;
   summary: ReferralSummary | null;
 };
 
-/**
- * Asks for a confirmation email. The answer is the same whether or not the
- * address was already known: the personal invite link is only ever shown after
- * the owner opens the emailed link (see confirmReferralToken).
- */
-export async function requestInviteLink(email: string, website = ""): Promise<InviteRequestResult> {
-  const canonicalEmail = normaliseEmail(email);
-  if (emailValidationError(canonicalEmail)) throw new Error("invalid_email");
-  const data = await gateway({ action: "invite", email: canonicalEmail, website });
-  if (data.status !== "accepted") throw new Error("gateway_unavailable");
-  return { status: "accepted" };
-}
-
-/** Consumes a single-use confirmation token. Only called from the POST /confirm route. */
+/** Consumes a single-use confirmation token. Called by the homepage for a #confirm= link. */
 export async function confirmReferralToken(token: string): Promise<ConfirmResult> {
   if (!/^[a-f0-9]{64}$/.test(token)) return { status: "invalid", referralCode: null, summary: null };
   const data = await gateway({ action: "confirm", token });

@@ -9,11 +9,11 @@ import SignupsRoadmap, { BASELINE_SIGNUPS } from "@/components/SignupsRoadmap";
 import BeforeAfter from "@/components/BeforeAfter";
 import ReferAndEarn from "@/components/ReferAndEarn";
 import ShareButton from "@/components/ShareButton";
-import { emailValidationError, joinWaitlist, messageForError, normaliseEmail, SIGNUP_ACCEPTED_MESSAGE, waitlistCount } from "@/lib/supabase";
+import { confirmReferralToken, emailValidationError, joinWaitlist, messageForError, normaliseEmail, SIGNUP_ACCEPTED_MESSAGE, SIGNUP_CONFIRM_MESSAGE, waitlistCount } from "@/lib/supabase";
 import { trackWaitlistAccepted } from "@/lib/analytics";
-import { PRODUCTION_ORIGIN } from "@/lib/referral";
+import { buildReferralLink, PRODUCTION_ORIGIN } from "@/lib/referral";
 import { referralRewardsEnabled } from "@/lib/referral-rewards";
-import InviteLinkRequest from "@/components/InviteLinkRequest";
+import { confirmTokenFromHash, saveInviteCode, savedInviteCode } from "@/lib/personal-invite";
 
 const STORAGE_KEY = "pl_waitlist_signup";
 const REF_KEY = "pl_referral_ref";
@@ -63,6 +63,8 @@ export default function Home() {
   // Starts at the baseline alone so the first paint matches the design exactly;
   // the real rows land on top of it once the count resolves.
   const [realSignups, setRealSignups] = useState(0);
+  // Share code proven by email confirmation (flag-gated). Null shows the generic link.
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -80,6 +82,30 @@ export default function Home() {
     if (ref) rememberRef(ref);
   }, []);
 
+  // Confirmation emails link to /#confirm=<token>. Confirm in the background, take
+  // the token out of the address bar, and keep the proven code for the invite row.
+  useEffect(() => {
+    if (!referralRewardsEnabled()) return;
+    const saved = savedInviteCode(localStorage);
+    if (saved) setInviteCode(saved);
+    const token = confirmTokenFromHash(window.location.hash);
+    if (!token) return;
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    let cancelled = false;
+    confirmReferralToken(token)
+      .then((result) => {
+        if (cancelled || !result.referralCode) return;
+        saveInviteCode(localStorage, result.referralCode);
+        setInviteCode(result.referralCode);
+      })
+      .catch(() => {
+        // The personal link is also in the welcome email; nothing to show here.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const refreshCount = useCallback(async () => {
     const n = await waitlistCount();
     if (n !== null) setRealSignups(n);
@@ -91,9 +117,9 @@ export default function Home() {
 
   const totalSignups = BASELINE_SIGNUPS + realSignups;
 
-  // An anonymous response or saved shareable code cannot prove ownership.
-  // Referral rewards remain paused while signups do not verify inbox ownership.
-  const referralLink = null;
+  // Only a code returned by a successful email confirmation becomes a personal link.
+  // With the flag off (or before confirming) every share surface copies the bare URL.
+  const referralLink = referralRewardsEnabled() ? buildReferralLink(PRODUCTION_ORIGIN, inviteCode) : null;
 
   const onSubmit = useCallback(async () => {
     // React state alone is not synchronous: Enter/click in the same turn must
@@ -119,7 +145,7 @@ export default function Home() {
       await joinWaitlist(canonicalEmail, ref, PRODUCTION_ORIGIN, website);
       trackWaitlistAccepted();
       setSubmitted(true);
-      setStatusMessage(SIGNUP_ACCEPTED_MESSAGE);
+      setStatusMessage(referralRewardsEnabled() ? SIGNUP_CONFIRM_MESSAGE : SIGNUP_ACCEPTED_MESSAGE);
       setEmail("");
       setTouched(false);
       void refreshCount();
@@ -203,7 +229,7 @@ export default function Home() {
           </div>
 
           <BeforeAfter />
-          <ReferAndEarn referralLink={referralLink} inviteGate={referralRewardsEnabled() ? <InviteLinkRequest /> : undefined} />
+          <ReferAndEarn referralLink={referralLink} />
         </div>
 
         <div

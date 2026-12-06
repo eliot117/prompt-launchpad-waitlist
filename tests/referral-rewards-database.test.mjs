@@ -51,7 +51,8 @@ async function rpc(db, name, args = []) {
 let ipCounter = 0;
 const freshIp = () => (++ipCounter).toString(16).padStart(64, '0');
 const capture = (db, email, referral = null, ip = freshIp()) => rpc(db, 'request_waitlist_capture', [email, referral, ip]);
-const invite = (db, email, ip = freshIp()) => rpc(db, 'request_invite_verification', [email, ip]);
+// Every signup gets a confirmation email now; there is no separate invite request.
+const invite = (db, email, ip = freshIp()) => capture(db, email, null, ip);
 const confirm = (db, token) => rpc(db, 'confirm_referral_token', [token]);
 const row = async (db, email) => (await db.query('select * from public.waitlist where email=$1', [email.toLowerCase()])).rows[0];
 const count = async (db, table, where = 'true') => (await db.query(`select count(*)::int as n from public.${table} where ${where}`)).rows[0].n;
@@ -71,29 +72,41 @@ async function confirmedFriend(db, referrer, email) {
   return { signup, confirmed: await confirm(db, signup.job.token) };
 }
 
-test('plain signup is untouched: one step, no verification, no job, no credit, identical response', async () => {
+test('every signup confirms its email: a plain signup gets one confirmation job, identical response either way', async () => {
   const db = await database();
   try {
-    assert.deepEqual(await capture(db, 'plain@example.invalid'), { status: 'accepted' });
-    assert.deepEqual(await capture(db, 'plain@example.invalid'), { status: 'accepted' });
+    const first = await capture(db, 'plain@example.invalid');
+    assert.equal(first.status, 'accepted');
+    assert.equal(first.job.kind, 'referral_confirmation');
+    assert.equal(first.job.referred, false);
+    assert.equal(first.job.referral_code, null, 'confirmation mail never carries a referral code');
+    assert.match(first.job.token, /^[a-f0-9]{64}$/);
+    assert.deepEqual(await capture(db, 'plain@example.invalid'), { status: 'accepted' }, 'inside the cooldown: no second mail');
     const plain = await row(db, 'plain@example.invalid');
     assert.equal(plain.email_verified, false);
-    assert.equal(plain.verification_token_hash, null);
     assert.equal(plain.consent_version, 'waitlist-direct-v2');
-    assert.equal(await count(db, 'waitlist_delivery_jobs'), 0);
-    assert.equal(await count(db, 'waitlist_referral_events'), 0);
+    assert.equal(await count(db, 'waitlist_delivery_jobs'), 1);
     assert.equal(await count(db, 'waitlist_credit_ledger'), 0);
+    // With rewards off it is plain direct capture again: no job at all.
+    const off = await database({ enabled: false });
+    try {
+      assert.deepEqual(await capture(off, 'plain@example.invalid'), { status: 'accepted' });
+      assert.equal(await count(off, 'waitlist_delivery_jobs'), 0);
+    } finally { await off.close(); }
   } finally { await db.close(); }
 });
 
-test('a referral to a code nobody has confirmed records attribution only: no job, no credit', async () => {
+test('a referral to a code nobody has confirmed records attribution only: the friend confirms, nobody is credited', async () => {
   const db = await database();
   try {
     await capture(db, 'unconfirmed@example.invalid');
     const referrer = await row(db, 'unconfirmed@example.invalid');
-    assert.deepEqual(await capture(db, 'friend@example.invalid', referrer.referral_code), { status: 'accepted' });
+    const signup = await capture(db, 'friend@example.invalid', referrer.referral_code);
+    assert.equal(signup.job.referred, true);
     assert.equal((await row(db, 'friend@example.invalid')).referred_by, referrer.referral_code);
-    assert.equal(await count(db, 'waitlist_delivery_jobs'), 0);
+    assert.equal((await confirm(db, signup.job.token)).status, 'verified');
+    assert.equal(await count(db, 'waitlist_referral_events'), 0);
+    assert.equal(await count(db, 'waitlist_credit_ledger'), 0);
   } finally { await db.close(); }
 });
 
@@ -179,16 +192,35 @@ test('tokens are hashed, single-use, expiring, and a replay discloses nothing', 
   } finally { await db.close(); }
 });
 
-test('already-verified person re-requesting gets a fresh single-use link to see their code again', async () => {
+test('confirming once queues one welcome email with the personal code; confirmed people are not mailed again', async () => {
   const db = await database();
   try {
-    const referrer = await verifiedReferrer(db);
-    const again = await invite(db, referrer.email);
-    assert.ok(again.job, 'a used token is replaced, not reused');
-    const result = await confirm(db, again.job.token);
-    assert.equal(result.status, 'already_verified'); assert.equal(result.referral_code, referrer.code);
-    assert.equal(await count(db, 'waitlist_referral_events'), 0, 'no event without a referral');
+    const signup = await capture(db, 'welcome@example.invalid');
+    const confirmed = await confirm(db, signup.job.token);
+    assert.equal(confirmed.status, 'verified');
+    const me = await row(db, 'welcome@example.invalid');
+    assert.equal(confirmed.referral_code, me.referral_code);
+    assert.equal(confirmed.job.kind, 'welcome');
+    assert.equal(confirmed.job.token, null, 'the welcome mail carries no token');
+    assert.equal(confirmed.job.referral_code, me.referral_code);
+    assert.equal(confirmed.job.unsubscribe_token, signup.job.unsubscribe_token, 'one opt-out link for both emails');
+    // Replaying the link learns nothing and queues nothing.
+    assert.deepEqual(await confirm(db, signup.job.token), { status: 'already_used' });
+    // Signing up again after confirming sends nothing: the link is already in their inbox.
+    assert.deepEqual(await capture(db, 'welcome@example.invalid'), { status: 'accepted' });
+    assert.equal(await count(db, 'waitlist_delivery_jobs', "kind='welcome'"), 1);
+    assert.equal(await count(db, 'waitlist_delivery_jobs'), 2);
   } finally { await db.close(); }
+  // Without Resend in Vault the welcome job is parked, not attempted.
+  const parked = await database({ configured: false });
+  try {
+    await configure(parked);
+    const signup = await capture(parked, 'p@example.invalid');
+    await parked.exec('truncate vault.decrypted_secrets');
+    assert.equal((await confirm(parked, signup.job.token)).job, null);
+    const job = (await parked.query("select status,attempts from public.waitlist_delivery_jobs where kind='welcome'")).rows[0];
+    assert.deepEqual([job.status, job.attempts], ['pending', 0]);
+  } finally { await parked.close(); }
 });
 
 test('resend cooldown and three-attempt ceiling bound email volume per address', async () => {
@@ -218,15 +250,15 @@ test('self-referral is blocked for plus-tags, case variants and gmail dot/google
     // Case variant: same row, attribution cannot be added to it.
     assert.deepEqual(await capture(db, 'CASEY@example.invalid', lower.referral_code), { status: 'accepted' });
     assert.equal((await row(db, 'casey@example.invalid')).referred_by, null);
-    // Plus-address alias of the referrer's inbox: attribution is dropped, nothing is mailed.
+    // Plus-address alias of the referrer's inbox: attribution is dropped (it still confirms its own inbox).
     for (const alias of ['casey+promo@example.invalid', 'Casey+A+B@EXAMPLE.invalid']) {
-      assert.deepEqual(await capture(db, alias, lower.referral_code), { status: 'accepted' });
+      assert.equal((await capture(db, alias, lower.referral_code)).status, 'accepted');
       assert.equal((await row(db, alias.toLowerCase())).referred_by, null, alias);
     }
     // Gmail ignores dots and treats googlemail.com as gmail.com.
     const gmail = await verifiedReferrer(db, 'e.l.i@gmail.com');
     for (const alias of ['eli@gmail.com', 'e.li+x@googlemail.com', 'ELI+tag@gmail.com']) {
-      assert.deepEqual(await capture(db, alias, gmail.code), { status: 'accepted' });
+      assert.equal((await capture(db, alias, gmail.code)).status, 'accepted');
       assert.equal((await row(db, alias.toLowerCase())).referred_by, null, alias);
     }
     assert.equal(await count(db, 'waitlist_referral_events'), 0);
@@ -290,17 +322,19 @@ test('referrer must still be confirmed and subscribed when the friend confirms',
   } finally { await db.close(); }
 });
 
-test('opted-out addresses are never mailed or reactivated by either entry point', async () => {
+test('opted-out addresses are never mailed or reactivated by a new signup', async () => {
   const db = await database();
   try {
     const referrer = await verifiedReferrer(db);
     await capture(db, 'quit@example.invalid');
     await db.query("update public.waitlist set unsubscribed_at=now() where email='quit@example.invalid'");
     const before = await row(db, 'quit@example.invalid');
-    assert.deepEqual(await invite(db, 'quit@example.invalid'), { status: 'accepted' });
+    const jobs = await count(db, 'waitlist_delivery_jobs', `waitlist_id=$$${before.id}$$`);
+    await db.query("update public.waitlist_delivery_jobs set last_attempt_at=now()-interval '6 minutes'");
+    assert.deepEqual(await capture(db, 'quit@example.invalid'), { status: 'accepted' });
     assert.deepEqual(await capture(db, 'quit@example.invalid', referrer.code), { status: 'accepted' });
     assert.deepEqual(await row(db, 'quit@example.invalid'), before);
-    assert.equal(await count(db, 'waitlist_delivery_jobs', `waitlist_id=$$${before.id}$$`), 0);
+    assert.equal(await count(db, 'waitlist_delivery_jobs', `waitlist_id=$$${before.id}$$`), jobs);
   } finally { await db.close(); }
 });
 
@@ -444,9 +478,8 @@ test('server-side switch: seeded OFF, and while off nothing is mailed, confirmed
   const db = await database({ enabled: false });
   try {
     assert.equal((await db.query("select int_value from public.waitlist_program_settings where key='referral_rewards_enabled'")).rows[0].int_value, 0);
-    // Invite request: same acknowledgement, no row, no job.
-    assert.deepEqual(await invite(db, 'nobody@example.invalid'), { status: 'accepted' });
-    assert.equal(await count(db, 'waitlist', "email='nobody@example.invalid'"), 0);
+    // Plain signup: plain direct capture, no job.
+    assert.deepEqual(await capture(db, 'nobody@example.invalid'), { status: 'accepted' });
     // A confirmed referrer exists from before (as under the August flow); a referral signup gets no job.
     await db.exec(`insert into public.waitlist(email,referral_code,email_verified,verified_at) values('r@example.invalid','REFER001',true,now());`);
     const res = await capture(db, 'friend@example.invalid', 'REFER001');
@@ -551,7 +584,7 @@ test('migration aborts rather than guess when existing events collide on canonic
 test('visitor roles cannot read, write or call anything new; only the service role can', async () => {
   const db = await database();
   try {
-    const functions = ['request_invite_verification(text,text)', 'confirm_referral_token(text)', 'revoke_referral_credit(uuid,text)',
+    const functions = ['issue_waitlist_welcome_job(uuid)', 'confirm_referral_token(text)', 'revoke_referral_credit(uuid,text)',
       'referral_summary(uuid)', 'issue_referral_confirmation_job(uuid)', 'request_waitlist_capture(text,text,text)', 'waitlist_take_quota(text)',
       'waitlist_delivery_ready()', 'waitlist_setting(text)', 'canonical_email(text)', 'award_referral_rewards()',
       'waitlist_rewards_enabled()', 'waitlist_required_setting(text)', 'erase_waitlist_subject(text)', 'record_waitlist_delivery(uuid,boolean,text)'];
@@ -565,10 +598,12 @@ test('visitor roles cannot read, write or call anything new; only the service ro
         }
       }
       await db.exec(`set role ${role};`);
-      await assert.rejects(invite(db, 'denied@example.invalid'), /permission denied/);
+      await assert.rejects(capture(db, 'denied@example.invalid'), /permission denied/);
       await assert.rejects(db.query('select * from public.waitlist_credit_ledger'), /permission denied/);
       await db.exec('reset role;');
     }
+    // The invite-request RPC is gone: every signup confirms through capture.
+    assert.equal((await db.query("select to_regprocedure('public.request_invite_verification(text,text)') as f")).rows[0].f, null);
     for (const signature of functions.slice(0, 7)) {
       assert.equal((await db.query("select has_function_privilege('service_role',$1,'execute') as ok", [`public.${signature}`])).rows[0].ok, true, signature);
     }

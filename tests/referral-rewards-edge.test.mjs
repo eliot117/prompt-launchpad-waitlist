@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createHandler, emailContent, EMAIL_TERMS } from '../supabase/functions/waitlist/handler.ts';
+import { createHandler, emailContent, EMAIL_TERMS, HOW_IT_WORKS, REFERRAL_COUNTS_WHEN } from '../supabase/functions/waitlist/handler.ts';
 
 const origin = 'https://prompt-launchpad-waitlist.vercel.app';
 const token = 'a'.repeat(64);
@@ -31,15 +31,21 @@ function harness({ results = {}, config = configured, sendFails = false, withSen
 }
 const names = (calls) => calls.map((c) => c[0]);
 
-test('invite request normalises input, hashes the IP and acknowledges identically with or without a job', async () => {
-  const withJob = harness({ results: { request_invite_verification: { status: 'accepted', job: job() } } });
-  const without = harness({ results: { request_invite_verification: { status: 'accepted' } } });
-  const a = await withJob.request({ action: 'invite', email: ' Friend@EXAMPLE.com ' });
-  const b = await without.request({ action: 'invite', email: 'friend@example.com' });
+test('join normalises input, hashes the IP and acknowledges identically with or without a job', async () => {
+  const withJob = harness({ results: { request_waitlist_capture: { status: 'accepted', job: job({ referred: false }) } } });
+  const without = harness({ results: { request_waitlist_capture: { status: 'accepted' } } });
+  const a = await withJob.request({ action: 'join', email: ' Friend@EXAMPLE.com ' });
+  const b = await without.request({ action: 'join', email: 'friend@example.com' });
   assert.equal(a.status, 202); assert.equal(b.status, 202);
   assert.deepEqual(await a.json(), { status: 'accepted' }); assert.deepEqual(await b.json(), { status: 'accepted' });
   assert.deepEqual(withJob.calls[0], ['hashIp', '203.0.113.1']);
-  assert.deepEqual(withJob.calls[1], ['request_invite_verification', { p_email: 'friend@example.com', p_ip_hash: 'hash-only' }]);
+  assert.deepEqual(withJob.calls[1], ['request_waitlist_capture', { p_email: 'friend@example.com', p_referred_by: null, p_ip_hash: 'hash-only' }]);
+});
+
+test('the invite action is gone: every signup confirms through join', async () => {
+  const h = harness();
+  const r = await h.request({ action: 'invite', email: 'friend@example.com' });
+  assert.equal(r.status, 400); assert.deepEqual(h.calls, []);
 });
 
 test('a job is sent through Resend and recorded; nothing about delivery reaches the caller', async () => {
@@ -51,8 +57,8 @@ test('a job is sent through Resend and recorded; nothing about delivery reaches 
 });
 
 test('with Resend secrets missing the send path is a logged no-op: no email, no error, same acknowledgement', async () => {
-  const h = harness({ config: null, results: { request_invite_verification: { status: 'accepted', job: job() } } });
-  const response = await h.request({ action: 'invite', email: 'friend@example.com' });
+  const h = harness({ config: null, results: { request_waitlist_capture: { status: 'accepted', job: job() } } });
+  const response = await h.request({ action: 'join', email: 'friend@example.com' });
   assert.equal(response.status, 202); assert.deepEqual(await response.json(), { status: 'accepted' });
   assert.ok(!names(h.calls).includes('sendEmail'));
   assert.equal(h.logs.length, 1); assert.match(h.logs[0], /skipped.*not configured/i);
@@ -60,22 +66,22 @@ test('with Resend secrets missing the send path is a logged no-op: no email, no 
   assert.deepEqual(h.calls.at(-1), ['record_waitlist_delivery', { p_job_id: job().id, p_succeeded: false, p_provider_id: null }]);
   // A wrong site_url, or a missing sender dependency, is treated the same way.
   for (const options of [{ config: { ...configured, site_url: 'https://attacker.example' } }, { withSender: false }]) {
-    const x = harness({ ...options, results: { request_invite_verification: { status: 'accepted', job: job() } } });
-    assert.equal((await x.request({ action: 'invite', email: 'friend@example.com' })).status, 202);
+    const x = harness({ ...options, results: { request_waitlist_capture: { status: 'accepted', job: job() } } });
+    assert.equal((await x.request({ action: 'join', email: 'friend@example.com' })).status, 202);
     assert.ok(!names(x.calls).includes('sendEmail'));
   }
 });
 
 test('provider failure cannot change the acknowledgement and is recorded as failed', async () => {
-  const failing = harness({ sendFails: true, results: { request_invite_verification: { status: 'accepted', job: job() } } });
-  const r = await failing.request({ action: 'invite', email: 'friend@example.com' });
+  const failing = harness({ sendFails: true, results: { request_waitlist_capture: { status: 'accepted', job: job() } } });
+  const r = await failing.request({ action: 'join', email: 'friend@example.com' });
   assert.equal(r.status, 202); assert.deepEqual(await r.json(), { status: 'accepted' });
   assert.deepEqual(failing.calls.at(-1), ['record_waitlist_delivery', { p_job_id: job().id, p_succeeded: false, p_provider_id: null }]);
 });
 
 test('delivery can run after the response so latency never reveals whether mail was sent', async () => {
-  const h = harness({ defer: true, results: { request_invite_verification: { status: 'accepted', job: job() } } });
-  const response = await h.request({ action: 'invite', email: 'friend@example.com' });
+  const h = harness({ defer: true, results: { request_waitlist_capture: { status: 'accepted', job: job() } } });
+  const response = await h.request({ action: 'join', email: 'friend@example.com' });
   assert.equal(response.status, 202);
   assert.equal(h.deferred.length, 1);
   assert.ok(!names(h.calls).includes('sendEmail'), 'nothing sent before the response');
@@ -84,7 +90,8 @@ test('delivery can run after the response so latency never reveals whether mail 
 });
 
 test('malformed or hostile jobs from the database are ignored, never sent', async () => {
-  for (const bad of [{ token: 'SECRET' }, job({ to: 'not-an-email' }), job({ id: 'x' }), job({ token: 'short' }), job({ kind: 'verification' }), job({ unsubscribe_token: null })]) {
+  for (const bad of [{ token: 'SECRET' }, job({ to: 'not-an-email' }), job({ id: 'x' }), job({ token: 'short' }), job({ kind: 'verification' }), job({ unsubscribe_token: null }),
+    job({ kind: 'welcome', token: null, referral_code: 'bad code!' }), job({ kind: 'welcome', token: 'b'.repeat(64), referral_code: 'ABCD2345' })]) {
     const h = harness({ results: { request_waitlist_capture: { status: 'accepted', job: bad } } });
     const r = await h.request({ action: 'join', email: 'friend@example.com' });
     assert.equal(r.status, 202);
@@ -98,19 +105,6 @@ test('plain signup with no job makes no mail or config call at all', async () =>
   assert.deepEqual(names(h.calls), ['hashIp', 'request_waitlist_capture']);
 });
 
-test('invite shares input validation, honeypot, IP and rate-limit behaviour with join', async () => {
-  for (const body of [{ action: 'invite' }, { action: 'invite', email: 'a@' }, { action: 'invite', email: 'a'.repeat(65) + '@example.com' }]) {
-    const h = harness(); assert.equal((await h.request(body)).status, 400); assert.deepEqual(h.calls, []);
-  }
-  const bot = harness(); const r = await bot.request({ action: 'invite', email: 'a@example.com', website: 'bot' });
-  assert.equal(r.status, 202); assert.deepEqual(bot.calls, []);
-  assert.equal((await harness().request({ action: 'invite', email: 'a@example.com' }, { 'cf-connecting-ip': '' })).status, 503);
-  const limited = harness({ results: { request_invite_verification: { status: 'rate_limited', retry_after: 90 } } });
-  const blocked = await limited.request({ action: 'invite', email: 'a@example.com' });
-  assert.equal(blocked.status, 429); assert.equal(blocked.headers.get('retry-after'), '90');
-  assert.deepEqual(await blocked.json(), { error: 'rate_limited', retry_after: 90 });
-});
-
 test('confirm returns the code and summary only for a freshly proven link', async () => {
   const summary = { referrals_counted: 1, pending_months: 1, friend_pending_months: 0, cap_months: 12, months_per_referral: 1, friend_months: 1 };
   for (const status of ['verified', 'already_verified']) {
@@ -119,6 +113,13 @@ test('confirm returns the code and summary only for a freshly proven link', asyn
     assert.equal(r.status, 200); assert.deepEqual(await r.json(), { status, referral_code: 'ABCD2345', summary });
     assert.deepEqual(h.calls, [['confirm_referral_token', { p_token: token }]]);
   }
+  // The first confirmation hands back the welcome job, which is sent after the response.
+  const welcome = job({ kind: 'welcome', token: null, referral_code: 'ABCD2345' });
+  const w = harness({ defer: true, results: { confirm_referral_token: { status: 'verified', referral_code: 'ABCD2345', summary, job: welcome } } });
+  const wr = await w.request({ action: 'confirm', token });
+  assert.deepEqual(await wr.json(), { status: 'verified', referral_code: 'ABCD2345', summary }, 'the job never reaches the caller');
+  assert.equal(w.deferred.length, 1); await w.deferred[0];
+  assert.deepEqual(names(w.calls), ['confirm_referral_token', 'waitlist_delivery_config', 'sendEmail', 'record_waitlist_delivery']);
   for (const status of ['already_used', 'expired', 'invalid']) {
     // Even if the database mistakenly returned extras, a replay or dead link discloses nothing.
     const h = harness({ results: { confirm_referral_token: { status, referral_code: 'LEAKED', summary } } });
@@ -135,18 +136,34 @@ test('confirm needs a well-formed 64-hex token and the legacy verify action stay
   assert.equal(r.status, 410); assert.deepEqual(legacy.calls, []);
 });
 
-test('confirmation email: link only, no referral code, plain free-month wording, terms present, no queue or boost wording', async () => {
+test('confirmation email: homepage link with the token in the fragment, no referral code, no reward claims', async () => {
   const friend = emailContent(configured, job({ referred: true }));
-  const requester = emailContent(configured, job({ referred: false, referral_code: 'SECRET99' }));
-  for (const mail of [friend, requester]) {
-    assert.match(mail.text, new RegExp(`${origin}/confirm\\?token=${'b'.repeat(64)}`));
-    assert.match(mail.text, new RegExp(`${origin}/unsubscribe\\?token=${'c'.repeat(64)}`));
-    assert.ok(mail.text.includes(EMAIL_TERMS));
-    assert.doesNotMatch(mail.text + mail.html + mail.subject, /SECRET99|queue|boost|early[- ]access|earlier access|first paid months/i);
+  const plain = emailContent(configured, job({ referred: false, referral_code: 'SECRET99' }));
+  for (const mail of [friend, plain]) {
+    assert.equal(mail.subject, 'Confirm your email for Prompt Launchpad');
+    assert.ok(mail.text.includes(`${origin}/#confirm=${'b'.repeat(64)}`));
+    assert.doesNotMatch(mail.text + mail.html, /\/confirm\?/, 'no /confirm page');
+    assert.ok(mail.text.includes(`${origin}/unsubscribe?token=${'c'.repeat(64)}`));
+    assert.doesNotMatch(mail.text + mail.html + mail.subject, /SECRET99|queue|boost|early[- ]access|earlier access/i);
     assert.match(mail.text, /expires in 24 hours/);
+    assert.match(mail.text, /personal invite link/);
   }
-  assert.match(friend.text, /1 month free for you and for your friend, honored when plans open/);
-  assert.match(requester.text, /personal Prompt Launchpad invite link/);
+  assert.match(friend.text, /makes their referral count/);
   assert.throws(() => emailContent({ ...configured, site_url: 'https://attacker.example' }, job()), /email_unavailable/);
+  assert.throws(() => emailContent(configured, job({ token: null })), /email_unavailable/);
   assert.ok(!emailContent(configured, job({ to: '<script>' })).html.includes('<script>'));
+});
+
+test('welcome email: signup confirmed, personal link, the referral card steps, when a referral counts, and the terms', async () => {
+  const mail = emailContent(configured, job({ kind: 'welcome', token: null, referral_code: 'ABCD2345' }));
+  assert.equal(mail.subject, "You're on the Prompt Launchpad waitlist");
+  assert.match(mail.text, /email is confirmed/);
+  assert.ok(mail.text.includes(`${origin}/?ref=ABCD2345`));
+  for (const step of HOW_IT_WORKS) assert.ok(mail.text.includes(step), step);
+  assert.ok(mail.text.includes(REFERRAL_COUNTS_WHEN));
+  assert.ok(mail.text.includes(EMAIL_TERMS));
+  assert.ok(mail.text.includes(`${origin}/unsubscribe?token=${'c'.repeat(64)}`));
+  assert.ok(mail.html.includes('href="https://prompt-launchpad-waitlist.vercel.app/?ref=ABCD2345"'));
+  assert.doesNotMatch(mail.text, /#confirm=|queue|boost|early[- ]access/i);
+  assert.throws(() => emailContent(configured, job({ kind: 'welcome', token: null, referral_code: null })), /email_unavailable/);
 });

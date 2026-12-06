@@ -20,8 +20,9 @@ export const REFERRAL_PROGRAM = {
 } as const;
 
 /**
- * Master switch for everything referral-rewards on the website: the confirm-gated
- * invite request and the /confirm page. Off unless the build sets
+ * Master switch for everything referral-rewards on the website: background email
+ * confirmation on the homepage, the personal invite link and the post-signup
+ * "confirm your email" message. Off unless the build sets
  * NEXT_PUBLIC_REFERRAL_REWARDS=enabled, so merging this code changes nothing live.
  */
 export function referralRewardsEnabled(): boolean {

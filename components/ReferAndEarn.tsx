@@ -63,11 +63,9 @@ const STEPS: Step[] = [
 
 type Props = {
   referralLink: string | null;
-  /** Optional slot under the invite-link row. Renders nothing when omitted. */
-  inviteGate?: ReactNode;
 };
 
-export default function ReferAndEarn({ referralLink, inviteGate }: Props) {
+export default function ReferAndEarn({ referralLink }: Props) {
   const [copied, setCopied] = useState(false);
   const [filled, setFilled] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -382,7 +380,6 @@ export default function ReferAndEarn({ referralLink, inviteGate }: Props) {
             </div>
           </div>
         </div>
-        {inviteGate}
       </div>
     </div>
   );

@@ -1,9 +1,10 @@
--- Referral rewards, restored on the referral path only.
+-- Email confirmation for every signup, and verified referral rewards.
 --
--- Plain signup is unchanged: one step, no verification, no email. Verification
--- exists only for (a) a referred friend who arrived through an eligible invite
--- link and (b) someone who asks for their own personal invite link. A referral
--- counts only once the REFERRED person confirms their own inbox.
+-- Flow (Eliot, 2026-12-06): every signup gets a confirmation email; the link opens
+-- the homepage, which confirms in the background and shows the personal invite
+-- link. A second (welcome) email confirms the signup, carries the personal link and
+-- explains how referrals work. A referral counts only once the REFERRED person
+-- confirms their own inbox. All of it is OFF until referral_rewards_enabled=1.
 --
 -- Decisions this encodes (Eliot, 2026-12-06):
 --   * A reward is a pending ledger entry of free subscription months, honored when
@@ -96,7 +97,7 @@ begin
   end if;
 end $$;
 alter table public.waitlist_delivery_jobs add constraint waitlist_delivery_jobs_kind_check
-  check(kind in ('verification','confirmation','referral_confirmation'));
+  check(kind in ('verification','confirmation','referral_confirmation','welcome'));
 
 -- ---------------------------------------------------------------------------
 -- 3. Canonical email: one inbox, one referral.
@@ -314,8 +315,9 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- 7. Direct capture: plain signup is untouched; a referral-path signup also
---    gets a confirmation job. The response never says which happened.
+-- 7. Capture: with rewards on, every new or still-unconfirmed signup gets a
+--    confirmation job. With rewards off it is plain direct capture. The response
+--    is the same either way.
 -- ---------------------------------------------------------------------------
 create or replace function public.request_waitlist_capture(p_email text,p_referred_by text,p_ip_hash text)
 returns jsonb
@@ -330,7 +332,6 @@ declare
   v_constraint text;
   v_try integer;
   v_retry_after integer;
-  v_has_ref boolean:=nullif(btrim(coalesce(p_referred_by,'')),'') is not null;
   v_job jsonb;
 begin
   if not public.waitlist_valid_email(v_email) then
@@ -357,11 +358,10 @@ begin
       update public.waitlist set joined_at=now(),consent_recorded_at=now(),consent_version='waitlist-direct-v2'
         where id=v_row.id;
     end if;
-    -- Only a request that itself carries a referral, for a row already attributed
-    -- to one, re-offers confirmation. A plain resubmission behaves exactly as before.
-    if public.waitlist_rewards_enabled() and v_has_ref and v_row.referred_by is not null and not v_row.email_verified and v_row.unsubscribed_at is null
-       and exists(select 1 from public.waitlist r where r.referral_code=v_row.referred_by and r.email_verified
-                  and r.unsubscribed_at is null and public.canonical_email(r.email)<>public.canonical_email(v_email)) then
+    -- A resubmission by someone who has not confirmed yet re-offers the confirmation
+    -- email (cooldown and attempt ceiling apply). Confirmed people already received
+    -- their personal link by email, so nothing is sent again.
+    if public.waitlist_rewards_enabled() and not v_row.email_verified and v_row.unsubscribed_at is null then
       v_job:=public.issue_referral_confirmation_job(v_row.id);
       if v_job is not null then return jsonb_build_object('status','accepted','job',v_job); end if;
     end if;
@@ -386,11 +386,9 @@ begin
     end;
   end loop;
 
-  -- Referral path: only when the referrer has confirmed their own inbox. An
-  -- unconfirmed referrer's code is still recorded as attribution (unchanged) but
-  -- cannot generate mail or credit.
-  if public.waitlist_rewards_enabled() and v_row.referred_by is not null and exists(select 1 from public.waitlist r
-      where r.referral_code=v_row.referred_by and r.email_verified and r.unsubscribed_at is null) then
+  -- Every signup confirms its email (Eliot, 2026-12-06). The referral is recorded as
+  -- attribution here and only counts later, when this person confirms.
+  if public.waitlist_rewards_enabled() then
     v_job:=public.issue_referral_confirmation_job(v_row.id);
     if v_job is not null then return jsonb_build_object('status','accepted','job',v_job); end if;
   end if;
@@ -398,48 +396,10 @@ begin
 end $$;
 
 comment on function public.request_waitlist_capture(text,text,text) is
-  'Service gateway only. Direct signup with atomic shared quota and a generic response. Plain signup: no verification, no email. Referral-path signup (eligible, confirmed referrer): also issues a single-use confirmation job. Never reactivates opt-outs.';
+  'Service gateway only. Signup with atomic shared quota and a generic response. With rewards enabled every new or still-unconfirmed signup gets a single-use confirmation job; with them off this is plain direct capture. Never reactivates opt-outs.';
 
--- ---------------------------------------------------------------------------
--- 8. Invite-link request: the referrer confirms their own email first.
--- ---------------------------------------------------------------------------
-create function public.request_invite_verification(p_email text,p_ip_hash text) returns jsonb
-language plpgsql security definer set search_path='' as $$
-declare
-  v_email text:=lower(btrim(p_email));
-  v_row public.waitlist%rowtype;
-  v_constraint text; v_try integer; v_retry_after integer; v_job jsonb;
-begin
-  if not public.waitlist_valid_email(v_email) then raise exception 'invalid_email' using errcode='22023'; end if;
-  if p_ip_hash is null or p_ip_hash !~ '^[a-f0-9]{64}$' then
-    raise exception 'invalid_rate_limit_identity' using errcode='22023';
-  end if;
-  v_retry_after:=public.waitlist_take_quota(p_ip_hash);
-  if v_retry_after is not null then return jsonb_build_object('status','rate_limited','retry_after',v_retry_after); end if;
-  -- Rewards paused: the same acknowledgement as always, and nothing is written or mailed.
-  if not public.waitlist_rewards_enabled() then return jsonb_build_object('status','accepted'); end if;
-
-  perform pg_advisory_xact_lock(hashtextextended('waitlist:email:'||v_email,0));
-  select * into v_row from public.waitlist where email=v_email for update;
-  if not found then
-    -- Asking for an invite link is itself a waitlist signup (no referral attribution).
-    for v_try in 1..5 loop
-      begin
-        insert into public.waitlist(id,email,referral_code,referral_count,referred_by,joined_at,consent_recorded_at,consent_version)
-          values(gen_random_uuid(),v_email,null,0,null,now(),now(),'waitlist-referral-v1') returning * into v_row;
-        exit;
-      exception when unique_violation then
-        get stacked diagnostics v_constraint=CONSTRAINT_NAME;
-        if v_constraint not in ('waitlist_referral_code_key','waitlist_hardened_referral_code_unique') or v_try=5 then raise; end if;
-      end;
-    end loop;
-  end if;
-  -- Opted-out addresses are never mailed or reactivated; the answer is identical.
-  if v_row.unsubscribed_at is not null then return jsonb_build_object('status','accepted'); end if;
-  v_job:=public.issue_referral_confirmation_job(v_row.id);
-  if v_job is null then return jsonb_build_object('status','accepted'); end if;
-  return jsonb_build_object('status','accepted','job',v_job);
-end $$;
+-- 8. (No separate invite-link request: every signup confirms, and the personal
+--    link arrives in the welcome email and on the homepage after confirming.)
 
 -- ---------------------------------------------------------------------------
 -- 9. Confirmation: the only place a referral is ever counted on this path.
@@ -457,6 +417,32 @@ language sql stable security definer set search_path='' as $$
     'months_per_referral',public.waitlist_setting('referrer_months_per_referral'),
     'friend_months',public.waitlist_setting('friend_months'))
 $$;
+
+-- Second email, sent once after the first confirmation: signup confirmed, the
+-- personal invite link, and how referrals work.
+create function public.issue_waitlist_welcome_job(p_waitlist_id uuid) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare v_row public.waitlist%rowtype; v_job public.waitlist_delivery_jobs%rowtype; v_unsubscribe text;
+begin
+  select * into v_row from public.waitlist where id=p_waitlist_id;
+  if not found or v_row.unsubscribed_at is not null or not v_row.email_verified then return null; end if;
+  if exists(select 1 from public.waitlist_delivery_jobs where waitlist_id=v_row.id and kind='welcome') then return null; end if;
+  select unsubscribe_token into v_unsubscribe from public.waitlist_delivery_jobs
+    where waitlist_id=v_row.id order by created_at desc,id desc limit 1;
+  if v_unsubscribe is null then
+    v_unsubscribe:=replace(gen_random_uuid()::text||gen_random_uuid()::text,'-','');
+    update public.waitlist set unsubscribe_token_hash=encode(sha256(convert_to(v_unsubscribe,'UTF8')),'hex') where id=v_row.id;
+  end if;
+  if not public.waitlist_delivery_ready() then
+    insert into public.waitlist_delivery_jobs(waitlist_id,kind,unsubscribe_token) values(v_row.id,'welcome',v_unsubscribe);
+    raise notice 'welcome email skipped: RESEND_API_KEY / RESEND_FROM_EMAIL / SITE_URL are not set in Vault';
+    return null;
+  end if;
+  insert into public.waitlist_delivery_jobs(waitlist_id,kind,unsubscribe_token,status,attempts,last_attempt_at)
+    values(v_row.id,'welcome',v_unsubscribe,'sending',1,now()) returning * into v_job;
+  return jsonb_build_object('id',v_job.id,'to',v_row.email,'kind','welcome','token',null,
+    'referral_code',v_row.referral_code,'unsubscribe_token',v_unsubscribe,'referred',v_row.referred_by is not null);
+end $$;
 
 create function public.confirm_referral_token(p_token text) returns jsonb
 language plpgsql security definer set search_path='' as $$
@@ -495,7 +481,8 @@ begin
   end if;
 
   return jsonb_build_object('status',v_status,'referral_code',v_row.referral_code,
-    'summary',public.referral_summary(v_row.id));
+    'summary',public.referral_summary(v_row.id),
+    'job',case when v_new then public.issue_waitlist_welcome_job(v_row.id) end);
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -643,7 +630,7 @@ begin
   for f in select p2.oid::regprocedure as signature from pg_proc p2 join pg_namespace n on n.oid=p2.pronamespace
     where n.nspname='public' and p2.proname in ('waitlist_setting','canonical_email','waitlist_valid_email',
       'waitlist_referral_events_guard','waitlist_credit_ledger_guard','award_referral_rewards','waitlist_take_quota',
-      'waitlist_delivery_ready','issue_referral_confirmation_job','request_waitlist_capture','request_invite_verification',
+      'waitlist_delivery_ready','issue_referral_confirmation_job','request_waitlist_capture','issue_waitlist_welcome_job',
       'referral_summary','confirm_referral_token','revoke_referral_credit','waitlist_rewards_enabled',
       'waitlist_required_setting','erase_waitlist_subject','record_waitlist_delivery')
   loop
