@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { parseReferralSummary, type ReferralSummary } from "./referral-rewards.ts";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
@@ -31,6 +32,8 @@ export type JoinResult = {
 };
 
 export const SIGNUP_ACCEPTED_MESSAGE = "Thanks! Your signup request has been received.";
+/** Shown instead when referral rewards are on: every signup confirms by email. */
+export const SIGNUP_CONFIRM_MESSAGE = "Thanks! Check your inbox and confirm your email to get your personal invite link.";
 
 export function normaliseEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -137,6 +140,23 @@ export async function joinWaitlist(
   const data = await gateway({ action: "join", email: canonicalEmail, referral: referredBy, website });
   if (data.status !== "accepted") throw new Error("gateway_unavailable");
   return { status: "accepted" };
+}
+
+export type ConfirmResult = {
+  status: "verified" | "already_verified" | "already_used" | "expired" | "invalid";
+  referralCode: string | null;
+  summary: ReferralSummary | null;
+};
+
+/** Consumes a single-use confirmation token. Called by the homepage for a #confirm= link. */
+export async function confirmReferralToken(token: string): Promise<ConfirmResult> {
+  if (!/^[a-f0-9]{64}$/.test(token)) return { status: "invalid", referralCode: null, summary: null };
+  const data = await gateway({ action: "confirm", token });
+  const status = String(data.status);
+  if (!["verified", "already_verified", "already_used", "expired", "invalid"].includes(status)) throw new Error("gateway_unavailable");
+  const proven = status === "verified" || status === "already_verified";
+  const code = typeof data.referral_code === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(data.referral_code) ? data.referral_code : null;
+  return { status: status as ConfirmResult["status"], referralCode: proven ? code : null, summary: proven ? parseReferralSummary(data.summary) : null };
 }
 
 export async function unsubscribeEmail(token: string): Promise<UnsubscribeResult> {

@@ -61,7 +61,9 @@ const STEPS: Step[] = [
   },
 ];
 
-type Props = { referralLink: string | null };
+type Props = {
+  referralLink: string | null;
+};
 
 export default function ReferAndEarn({ referralLink }: Props) {
   const [copied, setCopied] = useState(false);
