@@ -181,7 +181,7 @@ export function emailContent(config: DeliveryConfig, job: DeliveryJob) {
   const unsubscribe = `${config.site_url}/unsubscribe?token=${encodeURIComponent(job.unsubscribe_token)}`;
   const link = `${config.site_url}/confirm?token=${encodeURIComponent(job.token)}`;
   const lead = job.referred
-    ? "Confirm your email to finish joining Prompt Launchpad through a friend's invite. Once you confirm, you each earn credit toward your first paid months when plans open."
+    ? "Confirm your email to finish joining Prompt Launchpad through a friend's invite. Once you confirm, this referral may earn credit toward your first paid months when plans open, within the program limits."
     : "Confirm your email to get your personal Prompt Launchpad invite link. It appears once you open the confirmation link.";
   const body = `${lead}\n\nThis link works once and expires in 24 hours. If you didn't ask for this, ignore it or opt out below.\n\n${EMAIL_TERMS}`;
   const text = `${body}\n\nConfirm: ${link}\nOpt out: ${unsubscribe}`;
