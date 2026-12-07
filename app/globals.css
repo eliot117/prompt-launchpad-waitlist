@@ -45,6 +45,22 @@ a:hover {
   }
 }
 
+/* Rotate-only swing for the blue "try me out" tag. Not gated on
+   prefers-reduced-motion: the owner wants it to swing for everyone. */
+@keyframes tagSwing {
+  from {
+    transform: rotate(-3.5deg);
+  }
+  to {
+    transform: rotate(3.5deg);
+  }
+}
+
+.fx-tag-swing {
+  animation: tagSwing 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  transform-origin: 50% 50%;
+}
+
 @keyframes revealRight {
   from {
     opacity: 0;

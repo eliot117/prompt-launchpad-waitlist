@@ -103,8 +103,10 @@ export default function FeaturesSection() {
         Unleash the full capabilities of Elia{" "}
         <span style={{ position: "relative", display: "inline" }}>
           AI
-          <span className="fx-tag" style={css("position:absolute; left:-8px; top:56px; z-index:2; display:block; transform:rotate(-22deg); transform-origin:0 50%; background:#1877f2; color:#ffffff; font-family:var(--font-poppins), 'Poppins', sans-serif; font-style:normal; font-size:11.5px; font-weight:600; line-height:1.25; letter-spacing:0; text-align:center; text-decoration:none; white-space:nowrap; padding:6px 11px; border-radius:11px 11px 11px 4px; box-shadow:0 6px 16px rgba(24,119,242,0.35), 0 1px 3px rgba(16,24,40,0.2); pointer-events:none;")}>
+          <span className="fx-tag" style={css("position:absolute; left:-18px; top:56px; z-index:2; display:block; transform:rotate(-18deg); transform-origin:0 50%; pointer-events:none;")}>
+            <span className="fx-tag-swing" style={css("display:block; background:#1877f2; color:#ffffff; font-family:var(--font-poppins), 'Poppins', sans-serif; font-style:normal; font-size:11.5px; font-weight:600; line-height:1.25; letter-spacing:0; text-align:center; text-decoration:none; white-space:nowrap; padding:6px 11px; border-radius:11px 11px 11px 4px; box-shadow:0 6px 16px rgba(24,119,242,0.35), 0 1px 3px rgba(16,24,40,0.2); pointer-events:none;")}>
             I am fully animated,<br />try me out!
+            </span>
           </span>
         </span>
       </h2>
