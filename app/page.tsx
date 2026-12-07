@@ -7,6 +7,7 @@ import RainingLetters from "@/components/RainingLetters";
 import ScrambleText from "@/components/ScrambleText";
 import SignupsRoadmap, { BASELINE_SIGNUPS } from "@/components/SignupsRoadmap";
 import BeforeAfter from "@/components/BeforeAfter";
+import FeaturesSection from "@/components/features/FeaturesSection";
 import ReferAndEarn from "@/components/ReferAndEarn";
 import ShareButton from "@/components/ShareButton";
 import { confirmReferralToken, emailValidationError, joinWaitlist, messageForError, normaliseEmail, SIGNUP_ACCEPTED_MESSAGE, SIGNUP_CONFIRM_MESSAGE, waitlistCount } from "@/lib/supabase";
@@ -232,6 +233,8 @@ export default function Home() {
 
             <SignupsRoadmap totalSignups={totalSignups} referralLink={referralLink} />
           </div>
+
+          <FeaturesSection />
 
           <BeforeAfter />
           <ReferAndEarn referralLink={referralLink} />
