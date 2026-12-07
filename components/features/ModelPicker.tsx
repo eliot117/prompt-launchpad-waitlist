@@ -40,7 +40,7 @@ export default function ModelPicker() {
   const panel = MODELS.find((m) => m.id === hoverId);
 
   return (
-    <div style={css("position:relative; display:block; width:260px; transform:translate(-80px, -140px);")}>
+    <div className="fx-models" style={css("position:relative; display:block; width:260px; transform:translate(-80px, -140px);")}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
@@ -98,7 +98,7 @@ export default function ModelPicker() {
           </div>
 
           {panel ? (
-            <div style={css("width:172px; flex-shrink:0; display:flex; flex-direction:column; gap:8px; background:#ffffff; border:2px solid #eef0f3; border-radius:16px; padding:12px; box-shadow:0 8px 30px -8px rgba(8,8,8,0.18), 0 2px 8px -2px rgba(8,8,8,0.08);")}>
+            <div className="fx-models-panel" style={css("width:172px; flex-shrink:0; display:flex; flex-direction:column; gap:8px; background:#ffffff; border:2px solid #eef0f3; border-radius:16px; padding:12px; box-shadow:0 8px 30px -8px rgba(8,8,8,0.18), 0 2px 8px -2px rgba(8,8,8,0.08);")}>
               <div style={css("font-size:13px; font-weight:600; color:#141416;")}>{panel.label + (panel.tag ? " " + panel.tag : "")}</div>
               <div style={css("font-size:12px; font-weight:300; color:#5b5f66; line-height:1.45;")}>{panel.description}</div>
             </div>

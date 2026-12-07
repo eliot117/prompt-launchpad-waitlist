@@ -46,7 +46,7 @@ function Copy({ eyebrow, title, children, style, row }: { eyebrow: string; title
     </div>
   );
   return (
-    <div style={{ ...css("padding:20px 22px 22px; box-sizing:border-box;" + GLASS), ...(row ? css("display:flex; align-items:center; justify-content:space-between; gap:16px;") : {}), ...style }}>
+    <div className={row ? "fx-copy-row" : undefined} style={{ ...css("padding:20px 22px 22px; box-sizing:border-box;" + GLASS), ...(row ? css("display:flex; align-items:center; justify-content:space-between; gap:16px;") : {}), ...style }}>
       {text}
       {row}
     </div>
@@ -99,17 +99,17 @@ export default function FeaturesSection() {
   return (
     <section id="features" aria-labelledby="features-heading" style={css("width:100%; position:relative; overflow:hidden; background:#ffffff; padding:90px 4%; box-sizing:border-box; display:flex; flex-direction:column; align-items:center;")}>
       <div ref={meshRef} aria-hidden="true" style={css("position:absolute; inset:0; z-index:0; background-color:#ffffff;")} />
-      <h2 id="features-heading" className={playfair.className} style={css("position:relative; z-index:100001; margin:0 0 50px; font-style:italic; font-weight:400; font-size:clamp(26px, 4.5vw, 42px); line-height:1.22; letter-spacing:0px; color:#141416; text-align:center; white-space:nowrap; text-decoration:underline;")}>
+      <h2 id="features-heading" className={`${playfair.className} fx-heading`} style={css("position:relative; z-index:100001; margin:0 0 50px; font-style:italic; font-weight:400; font-size:clamp(26px, 4.5vw, 42px); line-height:1.22; letter-spacing:0px; color:#141416; text-align:center; white-space:nowrap; text-decoration:underline;")}>
         Unleash the full capabilities of Elia{" "}
         <span style={{ position: "relative", display: "inline" }}>
           AI
-          <span style={css("position:absolute; left:-8px; top:56px; z-index:2; display:block; transform:rotate(-22deg); transform-origin:0 50%; background:#1877f2; color:#ffffff; font-family:var(--font-poppins), 'Poppins', sans-serif; font-style:normal; font-size:11.5px; font-weight:600; line-height:1.25; letter-spacing:0; text-align:center; text-decoration:none; white-space:nowrap; padding:6px 11px; border-radius:11px 11px 11px 4px; box-shadow:0 6px 16px rgba(24,119,242,0.35), 0 1px 3px rgba(16,24,40,0.2); pointer-events:none;")}>
+          <span className="fx-tag" style={css("position:absolute; left:-8px; top:56px; z-index:2; display:block; transform:rotate(-22deg); transform-origin:0 50%; background:#1877f2; color:#ffffff; font-family:var(--font-poppins), 'Poppins', sans-serif; font-style:normal; font-size:11.5px; font-weight:600; line-height:1.25; letter-spacing:0; text-align:center; text-decoration:none; white-space:nowrap; padding:6px 11px; border-radius:11px 11px 11px 4px; box-shadow:0 6px 16px rgba(24,119,242,0.35), 0 1px 3px rgba(16,24,40,0.2); pointer-events:none;")}>
             I am fully animated,<br />try me out!
           </span>
         </span>
       </h2>
 
-      <div style={css("position:relative; z-index:100000; width:100%; max-width:1180px; display:grid; grid-template-columns:repeat(6, 1fr); gap:16px;")}>
+      <div className="fx-grid" style={css("position:relative; z-index:100000; width:100%; max-width:1180px; display:grid; grid-template-columns:repeat(6, 1fr); gap:16px;")}>
         {/* Speed: Starter Templates */}
         <div style={css("grid-column:span 2; border-radius:72px 16px 16px 16px;" + CARD)}>
           <div style={css("width:100%; height:340px; flex-shrink:0; background:#eef6fd; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:0 16px; box-sizing:border-box;")}>
@@ -126,7 +126,7 @@ export default function FeaturesSection() {
 
         {/* Structure: Prompt Refinement */}
         <div style={css("grid-column:span 4; border-radius:16px 72px 16px 16px;" + CARD)}>
-          <div style={css("width:100%; height:340px; flex-shrink:0; background:#eef6fd; display:flex; align-items:center; padding:8px 28px; box-sizing:border-box; overflow:hidden;")}>
+          <div className="fx-stream" style={css("width:100%; height:340px; flex-shrink:0; background:#eef6fd; display:flex; align-items:center; padding:8px 28px; box-sizing:border-box; overflow:hidden;")}>
             <ResponseStream textStream={REFINEMENT_STREAM} fontSize="16px" lineHeight={1.12} color="#1877f2" />
           </div>
           <Copy eyebrow="Structure" title="Prompt Refinement" style={{ flex: 1 }}>
@@ -193,7 +193,21 @@ export default function FeaturesSection() {
           </Copy>
         </div>
       </div>
-      <style>{`.fx-pill:hover{background:#dcebfd !important}`}</style>
+      <style>{`
+        .fx-pill:hover{background:#dcebfd !important}
+        /* Phones and narrow screens only: one card per row, nothing clipped. Desktop is untouched. */
+        @media (max-width: 900px){
+          .fx-heading{white-space:normal !important}
+          .fx-tag{left:-70px !important;top:74px !important}
+          .fx-heading{margin-bottom:96px !important}
+          .fx-grid{grid-template-columns:minmax(0,1fr) !important}
+          .fx-grid > div{grid-column:1 / -1 !important;min-width:0}
+          .fx-stream{height:auto !important;min-height:340px;padding:20px !important}
+          .fx-copy-row{flex-direction:column !important;align-items:flex-start !important}
+          .fx-models{transform:translate(0px,-140px) !important}
+          .fx-models-panel{display:none !important}
+        }
+      `}</style>
     </section>
   );
 }
