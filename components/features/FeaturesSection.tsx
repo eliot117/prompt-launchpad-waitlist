@@ -12,6 +12,8 @@ import ModelPicker from "./ModelPicker";
 
 // 500 randomly placed stars: render on the client only, so server and browser HTML never disagree.
 const AiMasterySignIn = dynamic(() => import("./AiMasterySignIn"), { ssr: false });
+// Browser speech recognition and randomised sound bars: client only for the same reason.
+const DictationDemo = dynamic(() => import("./DictationDemo"), { ssr: false });
 
 const playfair = Playfair_Display({ subsets: ["latin"], style: ["italic"], weight: ["400"], display: "swap" });
 
@@ -64,7 +66,7 @@ const ArrowOut = () => (
   </svg>
 );
 
-/** "Unleash the full capabilities of Elia AI": the six feature cards from the Design artifact. */
+/** "Unleash the full capabilities of Elia AI": the seven feature cards from the Design artifact. */
 export default function FeaturesSection() {
   const meshRef = useRef<HTMLDivElement>(null);
 
@@ -118,16 +120,26 @@ export default function FeaturesSection() {
             <LetterSwapForward label="Hover me chief!" reverse fontSize="28px" />
             <LetterSwapForward label="{fill in}" fontWeight={700} fontSize="28px" />
             <LetterSwapForward label="Templates" staggerFrom="center" fontFamily="'Courier New', monospace" fontSize="28px" />
-            <LetterSwapPingPong label="READY?!" staggerFrom="center" fontWeight={700} fontSize="28px" />
             <LetterSwapPingPong label="copy, paste!" staggerFrom="last" fontSize="28px" />
+            <LetterSwapPingPong label="Library" staggerFrom="center" fontWeight={700} fontSize="28px" />
           </div>
           <Copy eyebrow="Speed" title="Starter Templates">
-            Start from ready-made Research, Automation and System Prompt templates. Only fill in the blanks, then copy, paste and enter.
+            A library of copy-ready prompts and templates for Research, Automation and System Prompts. Use one as is or fill in the blanks, then copy, paste and enter.
+          </Copy>
+        </div>
+
+        {/* Voice: Dictation */}
+        <div style={css("grid-column:span 4; border-radius:16px 72px 16px 16px;" + CARD)}>
+          <div style={css("width:100%; height:340px; flex-shrink:0; background:#eef6fd; box-sizing:border-box; overflow:hidden;")}>
+            <DictationDemo />
+          </div>
+          <Copy eyebrow="Voice" title="Dictation" style={{ flex: 1 }}>
+            Say your idea instead of typing it. Press the button or use a key combo, speak naturally, and your words land straight in the prompt box, ready for Elia to refine.
           </Copy>
         </div>
 
         {/* Structure: Prompt Refinement */}
-        <div style={css("grid-column:span 4; border-radius:16px 72px 16px 16px;" + CARD)}>
+        <div style={css("grid-column:span 6; border-radius:16px 72px 16px 16px;" + CARD)}>
           <div className="fx-stream" style={css("width:100%; height:340px; flex-shrink:0; background:#eef6fd; display:flex; align-items:center; padding:8px 28px; box-sizing:border-box; overflow:hidden;")}>
             <ResponseStream textStream={REFINEMENT_STREAM} fontSize="16px" lineHeight={1.12} color="#1877f2" />
           </div>
