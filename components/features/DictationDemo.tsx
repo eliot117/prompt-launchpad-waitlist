@@ -71,12 +71,12 @@ function VoiceButton({ listening, seconds, onPress }) {
     className: 'dd-btn',
     onClick: onPress,
     'aria-label': listening ? 'Stop dictation' : 'Start dictation',
-    style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 8, margin: 0, border: '1px solid #d5e3f5', borderRadius: 999, background: '#ffffff', color: '#141416', cursor: 'pointer', fontFamily: 'inherit' }
+    style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 11, margin: 0, border: '1px solid #d5e3f5', borderRadius: 999, background: '#ffffff', color: PRIMARY, boxShadow: '0 6px 18px rgba(24,119,242,0.28), 0 1px 3px rgba(24,119,242,0.18)', cursor: 'pointer', fontFamily: 'inherit' }
   },
-    h('span', { style: { width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } },
+    h('span', { style: { width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } },
       listening
-        ? h('span', { style: { display: 'block', width: 16, height: 16, borderRadius: 4, background: PRIMARY, animation: 'ddSpin 2s ease-in-out infinite' } })
-        : micIcon(24)),
+        ? h('span', { style: { display: 'block', width: 18, height: 18, borderRadius: 4, background: PRIMARY, animation: 'ddSpin 2s ease-in-out infinite' } })
+        : micIcon(28)),
     h('span', {
       'aria-hidden': !listening,
       style: { display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden', height: 24, width: listening ? 94 : 0, marginLeft: listening ? 8 : 0, opacity: listening ? 1 : 0, transition: 'width 0.4s ease, margin-left 0.4s ease, opacity 0.4s ease' }
@@ -462,13 +462,13 @@ export default function DictationDemo({
   const canSend = words.length > 0 && phase !== 'sending';
   const hint = words.length ? '' : error || (phase === 'starting' ? startingLabel : listening ? listeningLabel : phase === 'finishing' ? '' : placeholder);
 
-  return h('div', { style: { position: 'relative', width: '100%', height, boxSizing: 'border-box', padding: '44px 24px 86px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Poppins', sans-serif" } },
+  return h('div', { style: { position: 'relative', width: '100%', height, boxSizing: 'border-box', padding: '0 24px 113px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', fontFamily: "'Poppins', sans-serif" } },
     h('style', null, CSS),
     h('div', {
       ref: cardRef,
-      style: { position: 'relative', width: '100%', maxWidth: 660, height: 156, boxSizing: 'border-box', overflow: 'hidden', borderRadius: 28, border: '1px solid rgba(0,0,0,0.1)', background: '#ffffff', boxShadow: '0 1px 2px rgba(16,24,40,0.05)', textAlign: 'left', opacity: faded ? 0 : 1, transition: `opacity ${FADE}ms ease`, pointerEvents: phase === 'sending' ? 'none' : 'auto' }
+      style: { position: 'relative', width: '100%', maxWidth: 660, height: 178, boxSizing: 'border-box', overflow: 'hidden', borderRadius: 28, border: '1px solid rgba(0,0,0,0.1)', background: '#ffffff', boxShadow: '0 1px 2px rgba(16,24,40,0.05)', textAlign: 'left', opacity: faded ? 0 : 1, transition: `opacity ${FADE}ms ease`, pointerEvents: phase === 'sending' ? 'none' : 'auto' }
     },
-      h('div', { ref: scrollRef, role: 'status', 'aria-live': 'polite', style: { position: 'absolute', left: 18, right: 18, top: 16, height: 66, overflowX: 'hidden', overflowY: 'auto', scrollbarWidth: 'none', fontSize: 15, lineHeight: '22px', letterSpacing: '-0.01em' } },
+      h('div', { ref: scrollRef, role: 'status', 'aria-live': 'polite', style: { position: 'absolute', left: 18, right: 18, top: 16, height: 88, overflowX: 'hidden', overflowY: 'auto', scrollbarWidth: 'none', fontSize: 15, lineHeight: '22px', letterSpacing: '-0.01em' } },
         hint ? h('span', { style: { color: MUTED } }, hint) : null,
         h('p', { style: { margin: 0, color: INK } },
           words.map((wd, i) => h(Fragment, { key: i },
@@ -485,6 +485,6 @@ export default function DictationDemo({
         style: { position: 'absolute', right: 12, bottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32, padding: 0, border: 'none', borderRadius: 999, cursor: canSend ? 'pointer' : 'default', color: '#ffffff', background: canSend ? '#0a0a0a' : '#c7c9cc' }
       }, h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { display: 'block' } },
         h('path', { d: 'M12 19V5' }), h('path', { d: 'M5 12l7-7 7 7' })))),
-    h('div', { style: { position: 'absolute', left: 0, right: 0, bottom: 28, display: 'flex', justifyContent: 'center' } },
+    h('div', { style: { position: 'absolute', left: 0, right: 0, bottom: 23, display: 'flex', justifyContent: 'center' } },
       h(VoiceButton, { listening, seconds, onPress })));
 }
