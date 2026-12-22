@@ -32,6 +32,9 @@ export default function Page() {
       <p style={{ margin: "0 0 18px" }}>
         {"If you arrive through an invite link, your browser may store its referral code for up to 30 days so a later signup can record its source. Clearing your browser's local storage removes this saved attribution."}
       </p>
+      <p style={{ margin: "0 0 18px" }}>
+        {"If you use the dictation demo, your browser turns your speech into text. Some browsers, such as Chrome, send the audio to their own speech service to do this. We do not record or store your audio or the text."}
+      </p>
     </MarketingPage>
   );
 }
